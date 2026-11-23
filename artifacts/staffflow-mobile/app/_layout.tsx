@@ -5,7 +5,8 @@ import {
   Inter_700Bold,
   useFonts,
 } from "@expo-google-fonts/inter";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
+import { AppState } from "react-native";
 import { Stack, router } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect } from "react";
@@ -47,13 +48,24 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       staleTime: 30_000,
-      throwOnError: (err) => !isAbortLike(err),
+      throwOnError: (err, query) => query.state.data === undefined && !isAbortLike(err),
     },
     mutations: {
       throwOnError: (err) => !isAbortLike(err),
     },
   },
 });
+
+// Refetch the live screens that are currently open (attendance, dashboard, notifications).
+function refreshLive() {
+  return queryClient.refetchQueries({
+    type: "active",
+    predicate: (q) => {
+      const k = String(q.queryKey[0] ?? "");
+      return k.startsWith("/api/attendance") || k.startsWith("/api/dashboard") || k === "notifications";
+    },
+  });
+}
 
 function RootLayoutNav() {
   const { user, isLoading } = useAuth();
@@ -132,6 +144,21 @@ export default function RootLayout() {
       SplashScreen.hideAsync();
     }
   }, [fontsLoaded, fontError]);
+
+ // ── Auto-refresh live data (new block) ──
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      focusManager.setFocused(state === "active");
+      if (state === "active") refreshLive();
+    });
+    const timer = setInterval(() => {
+      if (AppState.currentState === "active") refreshLive();
+    }, 15_000);
+    return () => {
+      sub.remove();
+      clearInterval(timer);
+    };
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
