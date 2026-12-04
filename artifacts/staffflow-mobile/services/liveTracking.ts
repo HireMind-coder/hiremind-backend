@@ -12,6 +12,7 @@ const EXPIRY_KEY = "hiremind_live_track_expiry";
 const CONSENT_KEY = "hiremind_live_track_consent";
 const EMP_TOKEN_KEY = "staffflow_emp_token"; // same key AuthContext uses for employee logins
 const TRACK_MS = 12 * 60 * 60 * 1000; // 12 hours
+const LIVE_TRACKING_ENABLED = false; // off: this build has no background location permission
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Background task. It must be defined at the top level of a module that is
@@ -95,7 +96,7 @@ function askConsent(): Promise<boolean> {
         }
         Alert.alert(
           "Share live location?",
-          "Your employer has turned on Auto-Live Track. After you punch in, HireMind shares your location with your employer, even when the app is closed, for up to 12 hours or until you punch out.",
+          "HireMind collects your location data to share your live work location with your employer, even when the app is closed or not in use. This starts after you punch in and stops when you punch out, or after 12 hours.",
           [
             { text: "Not now", style: "cancel", onPress: () => resolve(false) },
             {
@@ -113,6 +114,7 @@ function askConsent(): Promise<boolean> {
 }
 
 export async function startLiveTracking(): Promise<boolean> {
+  if (!LIVE_TRACKING_ENABLED) return false;
   if (Platform.OS === "web") return false;
 
   try {
@@ -165,6 +167,7 @@ export async function startLiveTracking(): Promise<boolean> {
  * the logged-in employee's own punch-in (not when a manager marks someone else).
  */
 export async function syncLiveTrackingOnCheckIn(forEmployeeId?: number): Promise<void> {
+  if (!LIVE_TRACKING_ENABLED) return;
   try {
     const cfg = await customFetch<{ enabled: boolean; employeeId: number | null }>("/api/live-track/config");
     if (!cfg?.enabled || cfg.employeeId == null) return;

@@ -237,35 +237,6 @@ export default function AttendanceSettingsScreen() {
           onPress={() => router.push("/holidays")}
         />
       </View>
-
-      <Text style={[styles.header, { color: colors.mutedForeground }]}>AUTOMATION</Text>
-      <View style={styles.group}>
-        <Row
-          icon="pin-outline"
-          label="Auto-Live Track"
-          sublabel="Track employee location for 12 hours after punch-in"
-          iconBg="#D1FAE5"
-          iconColor="#059669"
-          colors={colors}
-          right={
-            <Switch
-              value={settings.autoLiveTrack}
-              onValueChange={toggleAutoTrack}
-              trackColor={{ false: colors.border, true: colors.primary + "88" }}
-              thumbColor={settings.autoLiveTrack ? colors.primary : "#f4f3f4"}
-            />
-          }
-        />
-        <Row
-          icon="map-outline"
-          label="Live Locations"
-          sublabel="See where your team is right now"
-          iconBg="#DBEAFE"
-          iconColor="#2563EB"
-          colors={colors}
-          onPress={() => router.push("/live-track")}
-        />
-      </View>
     </ScrollView>
   );
 }
