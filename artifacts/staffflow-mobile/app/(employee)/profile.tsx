@@ -1,14 +1,19 @@
-import { View, Text, StyleSheet, ScrollView, Pressable, Platform, Alert } from "react-native";
+import { useState } from "react";
+import { View, Text, StyleSheet, ScrollView, Pressable, Platform, Alert, Image, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
 import { router } from "expo-router";
+import { customFetch } from "@workspace/api-client-react";
 
 export default function EmployeeProfileScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { user, logout } = useAuth();
+  const { user, logout, updateUser } = useAuth();
+  const [uploading, setUploading] = useState(false);
   const topPadding = Platform.OS === "web" ? 67 : 0;
 
   const handleLogout = () => {
@@ -24,6 +29,65 @@ export default function EmployeeProfileScreen() {
     ]);
   };
 
+  const handlePickImage = async (mode: "camera" | "library") => {
+    try {
+      let result;
+      if (mode === "camera") {
+        const { status } = await ImagePicker.requestCameraPermissionsAsync();
+        if (status !== "granted") {
+          Alert.alert("Permission needed", "Camera permission is required to take a photo.");
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync({
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.7,
+          base64: true,
+        });
+      } else {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== "granted") {
+          Alert.alert("Permission needed", "Photo library permission is required.");
+          return;
+        }
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.7,
+          base64: true,
+        });
+      }
+
+      if (!result.canceled && result.assets && result.assets[0]?.base64) {
+        setUploading(true);
+        const base64 = `data:image/jpeg;base64,${result.assets[0].base64}`;
+        const res = await customFetch<{ photoUrl: string }>("/api/me/photo", {
+          method: "POST",
+          body: JSON.stringify({ photoBase64: base64 }),
+        });
+
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        await updateUser({ photoUrl: res.photoUrl, facePhotoUrl: res.photoUrl });
+        Alert.alert("Success", "Profile photo updated successfully!");
+      }
+    } catch (e: any) {
+      Alert.alert("Upload Error", e?.data?.error ?? e?.message ?? "Could not upload profile photo.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const showPhotoOptions = () => {
+    Alert.alert("Profile Photo", "Choose an option to update your photo", [
+      { text: "Take Photo", onPress: () => handlePickImage("camera") },
+      { text: "Choose from Library", onPress: () => handlePickImage("library") },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  const photoUri = user?.photoUrl || user?.facePhotoUrl;
+
   const infoRows = [
     { icon: "person-outline", label: "Full Name", value: user?.name },
     { icon: "mail-outline", label: "Email", value: user?.email },
@@ -38,11 +102,32 @@ export default function EmployeeProfileScreen() {
     >
       {/* Avatar section */}
       <View style={[styles.avatarSection, { paddingTop: topPadding + 20 }]}>
-        <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-          <Text style={styles.avatarText}>{user?.name?.charAt(0) ?? "E"}</Text>
-        </View>
+        <Pressable onPress={showPhotoOptions} style={styles.avatarContainer}>
+          {photoUri ? (
+            <Image source={{ uri: photoUri }} style={styles.avatarImage} />
+          ) : (
+            <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
+              <Text style={styles.avatarText}>{user?.name?.charAt(0) ?? "E"}</Text>
+            </View>
+          )}
+          <View style={[styles.cameraBadge, { backgroundColor: colors.primary }]}>
+            {uploading ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <Ionicons name="camera" size={14} color="#fff" />
+            )}
+          </View>
+        </Pressable>
+
         <Text style={[styles.name, { color: colors.foreground }]}>{user?.name}</Text>
         <Text style={[styles.role, { color: colors.mutedForeground }]}>{(user as any)?.role}</Text>
+
+        <Pressable onPress={showPhotoOptions} style={{ marginTop: -4, marginBottom: 12 }}>
+          <Text style={{ fontSize: 13, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>
+            {photoUri ? "Change Profile Photo" : "Upload Profile Photo"}
+          </Text>
+        </Pressable>
+
         <View style={[styles.employeeBadge, { backgroundColor: colors.primary + "22" }]}>
           <Ionicons name="person-circle-outline" size={14} color={colors.primary} />
           <Text style={[styles.employeeBadgeText, { color: colors.primary }]}>Employee Account</Text>
@@ -82,8 +167,22 @@ export default function EmployeeProfileScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   avatarSection: { alignItems: "center", paddingBottom: 24, paddingHorizontal: 20 },
-  avatar: { width: 80, height: 80, borderRadius: 40, alignItems: "center", justifyContent: "center", marginBottom: 12 },
-  avatarText: { color: "#fff", fontSize: 32, fontFamily: "Inter_700Bold" },
+  avatarContainer: { position: "relative", marginBottom: 12 },
+  avatar: { width: 90, height: 90, borderRadius: 45, alignItems: "center", justifyContent: "center" },
+  avatarImage: { width: 90, height: 90, borderRadius: 45 },
+  avatarText: { color: "#fff", fontSize: 36, fontFamily: "Inter_700Bold" },
+  cameraBadge: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: "#fff",
+  },
   name: { fontSize: 22, fontFamily: "Inter_700Bold", marginBottom: 4 },
   role: { fontSize: 14, fontFamily: "Inter_400Regular", marginBottom: 12 },
   employeeBadge: { flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6 },

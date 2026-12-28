@@ -153,22 +153,26 @@ export default function TasksScreen() {
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       {/* Filter tabs */}
-      <View style={[styles.filterRow, { paddingTop: topPadding + 12, backgroundColor: colors.background }]}>
-        {FILTERS.map((f) => (
-          <Pressable
-            key={f.value}
-            style={[
-              styles.filterBtn,
-              { borderColor: colors.border },
-              filter === f.value && { backgroundColor: colors.primary, borderColor: colors.primary },
-            ]}
-            onPress={() => setFilter(f.value)}
-          >
-            <Text style={[styles.filterText, { color: filter === f.value ? "#fff" : colors.mutedForeground }]}>
-              {f.label}
-            </Text>
-          </Pressable>
-        ))}
+      <View style={[styles.filterBarContainer, { paddingTop: topPadding + 12, backgroundColor: colors.background }]}>
+        <View style={[styles.filterBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          {FILTERS.map((f) => (
+            <Pressable
+              key={f.value}
+              style={[
+                styles.filterBtn,
+                filter === f.value && { backgroundColor: colors.primary },
+              ]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                setFilter(f.value);
+              }}
+            >
+              <Text style={[styles.filterText, { color: filter === f.value ? "#fff" : colors.mutedForeground }]}>
+                {f.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
       </View>
 
       {isLoading ? (
@@ -179,6 +183,10 @@ export default function TasksScreen() {
         <FlatList
           data={tasks ?? []}
           keyExtractor={(t) => String(t.id)}
+          initialNumToRender={15}
+          maxToRenderPerBatch={10}
+          windowSize={10}
+          removeClippedSubviews={Platform.OS !== "web"}
           renderItem={({ item }) => (
             <TaskCard task={item} colors={colors} onToggle={handleToggle} onDelete={handleDelete} />
           )}
@@ -341,25 +349,45 @@ export default function TasksScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  filterRow: {
-    flexDirection: "row", paddingHorizontal: 16, gap: 8, paddingBottom: 12,
+  filterBarContainer: {
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  filterBar: {
+    flexDirection: "row",
+    padding: 4,
+    borderRadius: 24,
+    borderWidth: 1,
+    gap: 4,
   },
   filterBtn: {
-    flex: 1, height: 34, borderRadius: 8, alignItems: "center", justifyContent: "center", borderWidth: 1,
+    flex: 1,
+    height: 34,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
   },
   filterText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  list: { paddingHorizontal: 16, paddingTop: 4, gap: 8 },
+  list: { paddingHorizontal: 16, paddingTop: 4, gap: 10 },
   taskCard: {
-    flexDirection: "row", alignItems: "flex-start", borderRadius: 14,
-    padding: 14, borderWidth: 1, gap: 12,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    gap: 12,
+    ...Platform.select({
+      ios: { shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 5 },
+      android: { elevation: 1 },
+    }),
   },
-  taskToggle: { paddingTop: 1 },
+  taskToggle: { paddingTop: 2 },
   taskBody: { flex: 1 },
   taskHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
-  taskTitle: { flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  taskTitle: { flex: 1, fontSize: 15, fontFamily: "Inter_600SemiBold" },
   strikethrough: { textDecorationLine: "line-through" },
-  priorityBadge: { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
-  priorityText: { fontSize: 10, fontFamily: "Inter_700Bold", textTransform: "capitalize" },
+  priorityBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
+  priorityText: { fontSize: 10, fontFamily: "Inter_700Bold", textTransform: "uppercase", letterSpacing: 0.5 },
   taskDesc: { fontSize: 12, fontFamily: "Inter_400Regular", marginBottom: 6 },
   taskMeta: { flexDirection: "row", gap: 12 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },

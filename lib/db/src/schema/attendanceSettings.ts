@@ -15,6 +15,7 @@ export const attendanceSettingsTable = pgTable("attendance_settings", {
   deviceVerification: boolean("device_verification").notNull().default(false),
   blockFakeGps: boolean("block_fake_gps").notNull().default(false),
   autoLiveTrack: boolean("auto_live_track").notNull().default(false),
+  saturdayOffPolicy: text("saturday_off_policy").notNull().default("2_4"), // "2_4" | "1_3" | "all" | "none"
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [unique("attendance_settings_admin_id_unique").on(t.adminId)]);
 

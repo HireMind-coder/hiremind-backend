@@ -19,4 +19,20 @@ export const attendanceTable = pgTable("attendance", {
 
 export const insertAttendanceSchema = createInsertSchema(attendanceTable).omit({ id: true, createdAt: true });
 export type InsertAttendance = z.infer<typeof insertAttendanceSchema>;
-export type Attendance = typeof attendanceTable.$inferSelect;
+export const attendanceAuditLogsTable = pgTable("attendance_audit_logs", {
+  id: serial("id").primaryKey(),
+  adminId: integer("admin_id").notNull(),
+  adminName: text("admin_name"),
+  employeeId: integer("employee_id").notNull().references(() => employeesTable.id, { onDelete: "cascade" }),
+  employeeName: text("employee_name"),
+  attendanceId: integer("attendance_id"),
+  date: text("date").notNull(),
+  action: text("action").notNull().default("UPDATE"), // "CREATE" | "UPDATE" | "DELETE" | "OVERRIDE"
+  previousState: text("previous_state"),
+  newState: text("new_state"),
+  reason: text("reason"),
+  ipAddress: text("ip_address"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type AttendanceAuditLog = typeof attendanceAuditLogsTable.$inferSelect;

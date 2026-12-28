@@ -13,6 +13,7 @@ import {
 import { logger } from "../lib/logger";
 import { sendAttendanceEmail } from "../lib/emailService";
 import { enforceAttendanceRules } from "../lib/attendanceRules";
+import { isAfterOnePM, isBetweenOneAndTwoPM } from "./attendance";
 
 const router = Router();
 
@@ -253,10 +254,14 @@ router.post(
       checkIn = presentRecord.checkIn;
       checkOut = nowTime;
       hoursWorked = checkIn ? calcHoursWorked(checkIn, checkOut) : null;
+      const statusToSet = (presentRecord.status === "present" && (isAfterOnePM(checkIn) || isBetweenOneAndTwoPM(checkOut)))
+        ? "half_day"
+        : presentRecord.status;
 
       const [updated] = await db
         .update(attendanceTable)
         .set({
+          status: statusToSet,
           checkOut,
           latitude: latitude ?? presentRecord.latitude,
           longitude: longitude ?? presentRecord.longitude,
@@ -266,35 +271,37 @@ router.post(
 
       attendanceId = updated.id;
       req.log.info(
-        { employeeId, attendanceId, checkIn, checkOut, hoursWorked },
+        { employeeId, attendanceId, checkIn, checkOut, hoursWorked, status: statusToSet },
         "Check-out recorded",
       );
 
     } else if (absentRecord) {
-      // Absent record exists → upgrade to present (CHECK-IN)
+      // Absent record exists → upgrade to check-in (present / half_day)
       action = "check_in";
       checkIn = nowTime;
+      const statusToSet = isAfterOnePM(nowTime) ? "half_day" : "present";
 
       const [updated] = await db
         .update(attendanceTable)
-        .set({ status: "present", checkIn, latitude, longitude })
+        .set({ status: statusToSet, checkIn, latitude, longitude })
         .where(eq(attendanceTable.id, absentRecord.id))
         .returning();
 
       attendanceId = updated.id;
-      req.log.info({ employeeId, attendanceId, checkIn }, "Check-in recorded (absent → present)");
+      req.log.info({ employeeId, attendanceId, checkIn, status: statusToSet }, "Check-in recorded (absent → check-in)");
 
     } else {
       // No record → fresh CHECK-IN
       action = "check_in";
       checkIn = nowTime;
+      const statusToSet = isAfterOnePM(nowTime) ? "half_day" : "present";
 
       const [record] = await db
         .insert(attendanceTable)
         .values({
           employeeId,
           date: today,
-          status: "present",
+          status: statusToSet,
           checkIn,
           latitude,
           longitude,
@@ -302,24 +309,8 @@ router.post(
         .returning();
 
       attendanceId = record.id;
-      req.log.info({ employeeId, attendanceId, checkIn }, "Check-in recorded (new record)");
+      req.log.info({ employeeId, attendanceId, checkIn, status: statusToSet }, "Check-in recorded (new record)");
     }
-
-// Send email notification
-try {
-  const [admin] = await db.select().from(usersTable).where(eq(usersTable.id, adminId));
-  if (admin?.email && action !== "already_checked_out") {
-    await sendAttendanceEmail({
-      adminEmail: process.env.ADMIN_EMAIL || admin.email,
-      employeeName: employee.name,
-      type: action === "check_in" ? "check_in" : "check_out",
-      time: action === "check_in" ? checkIn! : checkOut!,
-      date: today,
-    });
-  }
-} catch (err) {
-  console.log("Email notification failed face:", err);
-}
 
     res.json({
       matched: true,

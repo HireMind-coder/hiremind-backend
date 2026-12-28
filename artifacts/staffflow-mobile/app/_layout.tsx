@@ -47,7 +47,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      staleTime: 30_000,
+      staleTime: 60_000,
+      gcTime: 300_000,
+      refetchOnWindowFocus: false,
       throwOnError: (err, query) => query.state.data === undefined && !isAbortLike(err),
     },
     mutations: {
@@ -127,6 +129,9 @@ useEffect(() => {
       <Stack.Screen name="employee-holidays" options={{ headerShown: true, title: "Holiday List", animation: "slide_from_right" }} />
       <Stack.Screen name="documents" options={{ headerShown: true, title: "My Documents", animation: "slide_from_right" }} />
       <Stack.Screen name="refer-a-friend" options={{ headerShown: true, title: "Refer a Friend", animation: "slide_from_right" }} />
+      <Stack.Screen name="leave-policy" options={{ headerShown: true, title: "Monthly Leave Policy", animation: "slide_from_right" }} />
+      <Stack.Screen name="employee-notice" options={{ headerShown: true, title: "Notice Period", animation: "slide_from_right" }} />
+      <Stack.Screen name="attendance-audit-logs" options={{ headerShown: true, title: "Attendance Audit Logs", animation: "slide_from_right" }} />
     </Stack>
   );
 }

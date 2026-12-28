@@ -19,6 +19,8 @@ export interface AuthUser {
   createdAt: string;
   employeeId?: number;
   adminId?: number;
+  photoUrl?: string | null;
+  facePhotoUrl?: string | null;
 }
 
 interface AuthContextType {
@@ -26,6 +28,7 @@ interface AuthContextType {
   isLoading: boolean;
   login: (token: string, user: AuthUser) => Promise<void>;
   logout: () => Promise<void>;
+  updateUser: (updated: Partial<AuthUser>) => Promise<void>;
 }
 
 // ─── Token: SecureStore ────────────────────────────────────────────────────
@@ -94,8 +97,8 @@ function decodeToken(token: string): any {
 }
 
 function isTokenExpired(payload: any): boolean {
-  if (!payload?.exp) return false;
-  return payload.exp * 1000 < Date.now();
+  // Permanent tokens — session never expires
+  return false;
 }
 
 // ─── Context ───────────────────────────────────────────────────────────────
@@ -212,7 +215,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         getMe().then(async (freshData) => {
           setUser(freshData as AuthUser);
           await saveUser(freshData as AuthUser, USER_KEY);
-        }).catch((e) => console.log("Admin refresh failed:", e));
+        }).catch(async (e) => {
+          const status = (e as any)?.status;
+          const msg = String((e as any)?.data?.error || (e as any)?.message || e);
+          if (status === 401 || msg.includes("401") || msg.includes("Invalid token")) {
+            console.log("Token expired or invalid — clearing session");
+            await deleteToken(TOKEN_KEY);
+            await deleteUser(USER_KEY);
+            await deleteToken(EMP_TOKEN_KEY);
+            await deleteUser(EMP_USER_KEY);
+            setUser(null);
+          }
+        });
         return;
       }
 
@@ -222,9 +236,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(userData as AuthUser);
         await saveUser(userData as AuthUser, USER_KEY);
       } catch (e) {
-        console.warn("❌ getMe() failed:", e);
+        console.log("❌ getMe() failed — clearing session");
         await deleteToken(TOKEN_KEY);
         await deleteUser(USER_KEY);
+        await deleteToken(EMP_TOKEN_KEY);
+        await deleteUser(EMP_USER_KEY);
+        setUser(null);
       }
 
     } catch (e) {
@@ -262,6 +279,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(normalizedUser);
   };
 
+  const updateUser = async (updated: Partial<AuthUser>) => {
+    if (!user) return;
+    const newUser = { ...user, ...updated };
+    setUser(newUser);
+    const key = user.role === "employee" ? EMP_USER_KEY : USER_KEY;
+    await saveUser(newUser, key);
+  };
+
   const logout = async () => {
       await unregisterPush();
     // Clear both admin and employee storage
@@ -275,7 +300,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout }}>
+    <AuthContext.Provider value={{ user, isLoading, login, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

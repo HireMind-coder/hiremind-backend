@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, memo } from "react";
 import {
   View, Text, StyleSheet, ScrollView, Pressable,
   ActivityIndicator, Platform, Alert, Dimensions, Modal,
@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
+import { useAttendanceSettings } from "@/hooks/useAttendanceSettings";
 import { useListAttendance, useMarkAttendance } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
@@ -56,18 +57,59 @@ function formatDisplayTime(t: string | null | undefined): string {
   return `${String(h12).padStart(2, "0")}:${m?.slice(0, 2) ?? "00"} ${ampm}`;
 }
 
-function getDateStatus(dateStr: string, records: any[], dayOfWeek: number) {
+function isSaturdayOff(date: Date, policy: string = "2_4"): boolean {
+  if (policy === "all") return true;
+  if (policy === "none") return false;
+  const dayOfMonth = date.getDate();
+  const occ = Math.ceil(dayOfMonth / 7);
+  if (policy === "2_4") return occ === 2 || occ === 4;
+  if (policy === "1_3") return occ === 1 || occ === 3;
+  return false;
+}
+
+function isWeekOff(dateStr: string, saturdayPolicy: string = "2_4"): boolean {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length < 3) return false;
+  const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
+  const dayOfWeek = dateObj.getDay();
+  if (dayOfWeek === 0) return true; // Sunday is ALWAYS week off
+  if (dayOfWeek === 6) return isSaturdayOff(dateObj, saturdayPolicy);
+  return false;
+}
+
+function getDateStatus(dateStr: string, records: any[], saturdayPolicy: string = "2_4") {
+  const parts = dateStr.split("-").map(Number);
+  const cellDate = new Date(parts[0], parts[1] - 1, parts[2]);
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const isPast = cellDate < today;
+
   const rec = records.find((r) => r.date?.startsWith(dateStr));
+  const weekOff = isWeekOff(dateStr, saturdayPolicy);
+
   if (rec) {
+    if (rec.status === "absent" && weekOff && !rec.checkIn && !rec.checkOut) {
+      return { status: "week_off", isLate: false, record: rec };
+    }
     const isLate = rec.checkIn && rec.checkIn > "09:30:00";
     return { status: rec.status, isLate, record: rec };
   }
-  if (dayOfWeek === 0 || dayOfWeek === 6) return { status: "week_off", isLate: false, record: null };
+
+  if (weekOff) {
+    return { status: "week_off", isLate: false, record: null };
+  }
+
+  if (isPast) {
+    return { status: "absent", isLate: false, record: null };
+  }
+
   return { status: "none", isLate: false, record: null };
 }
 
 // ─── Calendar Cell (tappable, read-only status) ───────────────────────────────
-function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
+const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
   day: number; statusKey: string; isLate: boolean;
   isFuture: boolean; isToday: boolean; onPress: () => void;
 }) {
@@ -85,7 +127,7 @@ function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
       {isLate && !isFuture && <Text style={calSt.late}>LATE</Text>}
     </Pressable>
   );
-}
+});
 
 const calSt = StyleSheet.create({
   cell: { width: CELL_SIZE, height: CELL_SIZE, borderRadius: 7, alignItems: "center", justifyContent: "center", borderWidth: 1 },
@@ -94,20 +136,34 @@ const calSt = StyleSheet.create({
 });
 
 // ─── Summary Strip ────────────────────────────────────────────────────────────
-function SummaryStrip({ records, month, year }: { records: any[]; month: number; year: number }) {
-  const monthStr  = `${year}-${String(month).padStart(2, "0")}`;
-  const filtered  = records.filter((r) => r.date?.startsWith(monthStr));
-  const present   = filtered.filter((r) => r.status === "present").length;
-  const absent    = filtered.filter((r) => r.status === "absent").length;
-  const halfDay   = filtered.filter((r) => r.status === "half_day").length;
-  const paidLeave = filtered.filter((r) => r.status === "paid_leave").length;
+const SummaryStrip = memo(function SummaryStrip({ records, month, year, saturdayPolicy = "2_4" }: { records: any[]; month: number; year: number; saturdayPolicy?: string }) {
+  const items = useMemo(() => {
+    const totalDays = new Date(year, month, 0).getDate();
 
-  const items = [
-    { label: "Present",    value: present,   color: "#16A34A", bg: "#DCFCE7" },
-    { label: "Absent",     value: absent,    color: "#DC2626", bg: "#FEE2E2" },
-    { label: "Half day",   value: halfDay,   color: "#D97706", bg: "#FEF3C7" },
-    { label: "Paid Leave", value: paidLeave, color: "#7C3AED", bg: "#EDE9FE" },
-  ];
+    let present = 0;
+    let absent = 0;
+    let halfDay = 0;
+    let paidLeave = 0;
+    let weekOff = 0;
+
+    for (let d = 1; d <= totalDays; d++) {
+      const dStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const st = getDateStatus(dStr, records, saturdayPolicy);
+      if (st.status === "present") present++;
+      else if (st.status === "absent") absent++;
+      else if (st.status === "half_day") halfDay++;
+      else if (st.status === "paid_leave") paidLeave++;
+      else if (st.status === "week_off") weekOff++;
+    }
+
+    return [
+      { label: "Present",    value: present,   color: "#16A34A", bg: "#DCFCE7" },
+      { label: "Absent",     value: absent,    color: "#DC2626", bg: "#FEE2E2" },
+      { label: "Half day",   value: halfDay,   color: "#D97706", bg: "#FEF3C7" },
+      { label: "Paid Leave", value: paidLeave, color: "#7C3AED", bg: "#EDE9FE" },
+      { label: "Week Off",   value: weekOff,   color: "#6B7280", bg: "#F3F4F6" },
+    ];
+  }, [records, month, year, saturdayPolicy]);
 
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}>
@@ -119,7 +175,7 @@ function SummaryStrip({ records, month, year }: { records: any[]; month: number;
       ))}
     </ScrollView>
   );
-}
+});
 
 const sumSt = StyleSheet.create({
   chip: { borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 16, paddingVertical: 10, minWidth: 90, alignItems: "center" },
@@ -134,6 +190,8 @@ export default function EmployeeAttendanceScreen() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const markAttendance = useMarkAttendance();
+  const { settings } = useAttendanceSettings();
+  const saturdayPolicy = settings?.saturdayOffPolicy ?? "2_4";
 
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -178,24 +236,49 @@ export default function EmployeeAttendanceScreen() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
 
+function isAfterOnePM(timeStr: string | null | undefined): boolean {
+  if (!timeStr) return false;
+  const str = timeStr.trim().toUpperCase();
+  let hour24 = 0;
+  if (str.includes("AM") || str.includes("PM")) {
+    const isPM = str.includes("PM");
+    const timePart = str.replace(/(AM|PM)/g, "").trim();
+    const parts = timePart.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+    if (isNaN(hours)) return false;
+    if (isPM && hours < 12) hours += 12;
+    if (!isPM && hours === 12) hours = 0;
+    hour24 = hours + minutes / 60;
+  } else {
+    const parts = str.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+    if (isNaN(hours)) return false;
+    hour24 = hours + minutes / 60;
+  }
+  return hour24 >= 13.0;
+}
+
   const handleCheckIn = async () => {
     if (todayRecord?.checkIn) {
       Alert.alert("Already Checked In", `You checked in at ${formatDisplayTime(todayRecord.checkIn)}`);
       return;
     }
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== "granted") {
+    const { status: locStatus } = await Location.requestForegroundPermissionsAsync();
+    if (locStatus !== "granted") {
       Alert.alert("Permission Denied", "Location permission is required for attendance.");
       return;
     }
     const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
     const { latitude, longitude } = location.coords;
     const checkIn = formatTime(new Date());
+    const attStatus = isAfterOnePM(checkIn) ? "half_day" : "present";
     const device = await getDeviceInfo();
     markAttendance.mutate(
       {
         data: {
-          records: [{ employeeId: empId, date: todayStr, status: "present", checkIn, checkOut: null, latitude, longitude }],
+          records: [{ employeeId: empId, date: todayStr, status: attStatus, checkIn, checkOut: null, latitude, longitude }],
           ...device,
           mocked: isMockedLocation(location),
         } as any,
@@ -205,7 +288,7 @@ export default function EmployeeAttendanceScreen() {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           invalidate();
           void syncLiveTrackingOnCheckIn(empId);
-          Alert.alert("✅ Checked In", `Time: ${checkIn}\n📍 Location saved`);
+          Alert.alert("✅ Checked In", `Time: ${checkIn}\n📍 Location saved (${attStatus === "half_day" ? "Half Day" : "Present"})`);
         },
         onError: (e: any) => Alert.alert("Could not check in", e?.data?.error ?? "Failed to check in"),
       }
@@ -323,7 +406,7 @@ export default function EmployeeAttendanceScreen() {
         {/* ── Summary Strip ── */}
         {isLoading
           ? <View style={{ paddingVertical: 16, alignItems: "center", marginTop: 12 }}><ActivityIndicator color={colors.primary} /></View>
-          : <View style={{ marginTop: 12 }}><SummaryStrip records={records} month={month} year={year} /></View>}
+          : <View style={{ marginTop: 12 }}><SummaryStrip records={records} month={month} year={year} saturdayPolicy={saturdayPolicy} /></View>}
 
         {/* ── Calendar ── */}
         <View style={[st.calBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -355,8 +438,7 @@ export default function EmployeeAttendanceScreen() {
                 const cellDate = new Date(dateStr);
                 const isFuture = cellDate > now;
                 const isToday  = cellDate.toDateString() === now.toDateString();
-                const dow      = new Date(year, month - 1, dayNum).getDay();
-                const { status, isLate } = getDateStatus(dateStr, records, dow);
+                const { status, isLate } = getDateStatus(dateStr, records, saturdayPolicy);
                 return (
                   <CalendarCell
                     key={colIdx}

@@ -90,6 +90,12 @@ router.post("/leaves", requireAuth, async (req: AuthRequest, res): Promise<void>
     .where(and(eq(employeesTable.id, employeeId), eq(employeesTable.adminId, adminId)));
   if (!emp) { res.status(404).json({ error: "Employee not found" }); return; }
 
+  const noticeStart = (emp as any).noticeStartDate || (emp as any).notice_start_date;
+  if (noticeStart) {
+    res.status(403).json({ error: "You are currently serving your notice period. Your leave balance is unavailable, and new leave applications are restricted." });
+    return;
+  }
+
   const msPerDay = 1000 * 60 * 60 * 24;
   const days = halfDay
     ? 0.5

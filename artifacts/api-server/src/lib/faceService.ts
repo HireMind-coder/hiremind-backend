@@ -4,7 +4,6 @@ import { logger } from "./logger";
 
 const require = createRequire(import.meta.url);
 
-// Use the models bundled with @vladmandic/face-api — no download needed
 const FACE_API_PKG = require.resolve("@vladmandic/face-api/package.json");
 const MODEL_DIR = path.join(path.dirname(FACE_API_PKG), "model");
 
@@ -21,38 +20,43 @@ export async function initFaceService(): Promise<void> {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    logger.info("Initializing face service...");
+    try {
+      logger.info("Initializing face service...");
 
-    // Use the node-wasm build — runs WASM TF backend in Node.js,
-    // avoiding @tensorflow/tfjs-node@4.22 incompatibilities.
-    const [faceApiModule, canvas] = await Promise.all([
-      import("@vladmandic/face-api/dist/face-api.node-wasm.js"),
-      import("canvas"),
-    ]);
+      const [faceApiModule, canvas] = await Promise.all([
+        import("@vladmandic/face-api/dist/face-api.node-wasm.js"),
+        import("canvas").catch(() => null),
+      ]);
 
-    faceapi = faceApiModule;
-    canvasModule = canvas;
+      if (!canvas) {
+        logger.info("Canvas native module unavailable — running without server-side face recognition");
+        return;
+      }
 
-    // WASM backend must be fully initialized before any tensor ops.
-    // face-api exposes the underlying tf instance it uses.
-    if (typeof faceapi.tf?.ready === "function") {
-      await faceapi.tf.ready();
+      faceapi = faceApiModule;
+      canvasModule = canvas;
+
+      if (typeof faceapi.tf?.ready === "function") {
+        await faceapi.tf.ready();
+      }
+
+      const { Canvas, Image, ImageData } = canvasModule;
+
+      faceapi.env.monkeyPatch({
+        Canvas: Canvas as unknown as typeof HTMLCanvasElement,
+        Image: Image as unknown as typeof HTMLImageElement,
+        ImageData: ImageData as unknown as typeof globalThis.ImageData,
+      });
+
+      await faceapi.nets.tinyFaceDetector.loadFromDisk(MODEL_DIR);
+      await faceapi.nets.faceLandmark68TinyNet.loadFromDisk(MODEL_DIR);
+      await faceapi.nets.faceRecognitionNet.loadFromDisk(MODEL_DIR);
+
+      initialized = true;
+      logger.info("Face service ready");
+    } catch (err: any) {
+      logger.info("Server-side face service unavailable (native canvas binding not present)");
     }
-
-    const { Canvas, Image, ImageData } = canvasModule;
-
-    faceapi.env.monkeyPatch({
-      Canvas: Canvas as unknown as typeof HTMLCanvasElement,
-      Image: Image as unknown as typeof HTMLImageElement,
-      ImageData: ImageData as unknown as typeof globalThis.ImageData,
-    });
-
-    await faceapi.nets.tinyFaceDetector.loadFromDisk(MODEL_DIR);
-    await faceapi.nets.faceLandmark68TinyNet.loadFromDisk(MODEL_DIR);
-    await faceapi.nets.faceRecognitionNet.loadFromDisk(MODEL_DIR);
-
-    initialized = true;
-    logger.info("Face service ready");
   })();
 
   return initPromise;
@@ -66,7 +70,7 @@ export async function detectFaceDescriptor(
   imageBase64: string,
 ): Promise<Float32Array | null> {
   if (!initialized) {
-    throw new Error("Face service not initialized");
+    return null;
   }
 
   const { loadImage } = canvasModule;

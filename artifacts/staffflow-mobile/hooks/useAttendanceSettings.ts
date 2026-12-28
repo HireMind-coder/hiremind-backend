@@ -9,6 +9,7 @@ export type AttendanceSettings = {
   deviceVerification: boolean;
   blockFakeGps: boolean;
   autoLiveTrack: boolean;
+  saturdayOffPolicy?: "2_4" | "1_3" | "all" | "none";
 };
 
 export const SETTINGS_KEY = ["attendance-settings"];

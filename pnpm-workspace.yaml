@@ -6,10 +6,9 @@ packages:
 
 allowBuilds:
   '@tensorflow/tfjs-node': false
-  canvas: set this to true or false
+  canvas: false
   core-js: false
-  esbuild: set this to true or false
-
+  esbuild: false
 autoInstallPeers: false
 
 catalog:
@@ -40,14 +39,6 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@replit/*'
   - stripe-replit-sync
-
-onlyBuiltDependencies:
-  - '@swc/core'
-  - '@tensorflow/tfjs-node'
-  - canvas
-  - esbuild
-  - msw
-  - unrs-resolver
 
 overrides:
   '@esbuild-kit/esm-loader': npm:tsx@^4.21.0

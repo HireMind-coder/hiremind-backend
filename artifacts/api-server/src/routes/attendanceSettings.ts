@@ -23,15 +23,16 @@ function isValidDate(s: unknown): s is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-function shapeSettings(s: Awaited<ReturnType<typeof getAttendanceSettings>>) {
+function shapeSettings(s: any) {
   return {
-    geofenceEnabled: s.geofenceEnabled,
-    geofenceLat: s.geofenceLat,
-    geofenceLng: s.geofenceLng,
-    geofenceRadius: s.geofenceRadius,
-    deviceVerification: s.deviceVerification,
-    blockFakeGps: s.blockFakeGps,
-    autoLiveTrack: s.autoLiveTrack,
+    geofenceEnabled: s?.geofenceEnabled ?? s?.geofence_enabled ?? false,
+    geofenceLat: s?.geofenceLat ?? s?.geofence_lat ?? null,
+    geofenceLng: s?.geofenceLng ?? s?.geofence_lng ?? null,
+    geofenceRadius: s?.geofenceRadius ?? s?.geofence_radius ?? 100,
+    deviceVerification: s?.deviceVerification ?? s?.device_verification ?? false,
+    blockFakeGps: s?.blockFakeGps ?? s?.block_fake_gps ?? false,
+    autoLiveTrack: s?.autoLiveTrack ?? s?.auto_live_track ?? false,
+    saturdayOffPolicy: s?.saturdayOffPolicy ?? s?.saturday_off_policy ?? "2_4",
   };
 }
 
@@ -47,7 +48,17 @@ router.put(BASE, requireAuth, async (req, res): Promise<void> => {
   const b = req.body ?? {};
   const patch: Record<string, unknown> = {};
 
- for (const key of ["geofenceEnabled", "deviceVerification", "blockFakeGps", "autoLiveTrack"] as const) {
+  const policy = b.saturdayOffPolicy ?? b.saturday_off_policy;
+  if (policy !== undefined) {
+    const validPolicies = ["2_4", "1_3", "all", "none"];
+    if (!validPolicies.includes(policy)) {
+      res.status(400).json({ error: "saturdayOffPolicy must be '2_4', '1_3', 'all', or 'none'" });
+      return;
+    }
+    patch.saturdayOffPolicy = policy;
+  }
+
+  for (const key of ["geofenceEnabled", "deviceVerification", "blockFakeGps", "autoLiveTrack"] as const) {
     if (b[key] !== undefined) {
       if (typeof b[key] !== "boolean") { res.status(400).json({ error: `${key} must be true or false` }); return; }
       patch[key] = b[key];

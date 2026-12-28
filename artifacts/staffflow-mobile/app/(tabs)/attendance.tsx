@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo, memo } from "react";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -40,14 +40,14 @@ const STATUSES = [
 
 function SummaryChip({ label, count, color, bg }: { label: string; count: number; color: string; bg: string }) {
   return (
-    <View style={[styles.chip, { backgroundColor: bg }]}>
+    <View style={[styles.chip, { backgroundColor: bg, borderColor: color + "33" }]}>
       <Text style={[styles.chipCount, { color }]}>{count}</Text>
       <Text style={[styles.chipLabel, { color }]}>{label}</Text>
     </View>
   );
 }
 
-function AttendanceRow({ record, colors, onCheckout }: { record: any; colors: any; onCheckout: (record: any) => void }) {
+const AttendanceRow = memo(function AttendanceRow({ record, colors, onCheckout, onPress }: { record: any; colors: any; onCheckout: (record: any) => void; onPress: (record: any) => void }) {
   const statusMap: Record<string, { label: string; color: string; bg: string; icon: string }> = {
     present: { label: "Present", color: "#16A34A", bg: "#DCFCE7", icon: "checkmark-circle" },
     absent: { label: "Absent", color: "#DC2626", bg: "#FEE2E2", icon: "close-circle" },
@@ -56,7 +56,14 @@ function AttendanceRow({ record, colors, onCheckout }: { record: any; colors: an
   const s = statusMap[record.status] ?? statusMap.absent;
 
   return (
-    <View style={[styles.row, { backgroundColor: colors.card, borderColor: colors.border }]}>
+    <Pressable
+      onPress={() => onPress(record)}
+      style={({ pressed }) => [
+        styles.row,
+        { backgroundColor: colors.card, borderColor: colors.border },
+        pressed && { opacity: 0.85 },
+      ]}
+    >
       <View style={[styles.rowAvatar, { backgroundColor: colors.primary + "22" }]}>
         <Text style={[styles.rowAvatarText, { color: colors.primary }]}>
           {(record.employeeName ?? "?").charAt(0)}
@@ -70,7 +77,8 @@ function AttendanceRow({ record, colors, onCheckout }: { record: any; colors: an
           {record.checkOut ? `  •  Out: ${formatDisplayTime(record.checkOut)}` : ""}
         </Text>
         {record.latitude && record.longitude && (
-          <Pressable onPress={() => {
+          <Pressable onPress={(e) => {
+            e.stopPropagation?.();
             const url = `https://www.google.com/maps?q=${record.latitude},${record.longitude}`;
             Linking.openURL(url);
           }}>
@@ -84,7 +92,7 @@ function AttendanceRow({ record, colors, onCheckout }: { record: any; colors: an
         {record.status === "present" && record.checkIn && !record.checkOut && (
           <Pressable
             style={[styles.rowBadge, { backgroundColor: "#DBEAFE" }]}
-            onPress={() => onCheckout(record)}
+            onPress={(e) => { e.stopPropagation?.(); onCheckout(record); }}
           >
             <Ionicons name="log-out-outline" size={14} color="#2563EB" />
             <Text style={[styles.rowBadgeText, { color: "#2563EB" }]}>Out</Text>
@@ -95,9 +103,9 @@ function AttendanceRow({ record, colors, onCheckout }: { record: any; colors: an
           <Text style={[styles.rowBadgeText, { color: s.color }]}>{s.label}</Text>
         </View>
       </View>
-    </View>
+    </Pressable>
   );
-}
+});
 interface MarkForm {
   employeeId: number | null;
   date: string;
@@ -107,15 +115,45 @@ interface MarkForm {
 }
 
 function todayStr() {
-  return new Date().toISOString().split("T")[0];
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function isAfterOnePM(timeStr: string | null | undefined): boolean {
+  if (!timeStr) return false;
+  const str = timeStr.trim().toUpperCase();
+  let hour24 = 0;
+  if (str.includes("AM") || str.includes("PM")) {
+    const isPM = str.includes("PM");
+    const timePart = str.replace(/(AM|PM)/g, "").trim();
+    const parts = timePart.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+    if (isNaN(hours)) return false;
+    if (isPM && hours < 12) hours += 12;
+    if (!isPM && hours === 12) hours = 0;
+    hour24 = hours + minutes / 60;
+  } else {
+    const parts = str.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+    if (isNaN(hours)) return false;
+    hour24 = hours + minutes / 60;
+  }
+  return hour24 >= 13.0;
 }
 
 export default function AttendanceScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const topPadding = Platform.OS === "web" ? 67 : 0;
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
+  const [filterMode, setFilterMode] = useState<"today" | "month">("today");
   const [showMarkModal, setShowMarkModal] = useState(false);
   const [showEmpPicker, setShowEmpPicker] = useState(false);
   const [markForm, setMarkForm] = useState<MarkForm>({
@@ -132,43 +170,94 @@ export default function AttendanceScreen() {
   const { data: employees } = useListEmployees({});
   const markAttendance = useMarkAttendance();
 
+  const todayDateStr = useMemo(() => todayStr(), []);
+
+  // Filter & deduplicate attendance records
+  const displayedAttendance = useMemo(() => {
+    if (!attendance) return [];
+
+    let list = attendance;
+
+    if (filterMode === "today") {
+      list = attendance.filter((a: any) => a.date === todayDateStr);
+    }
+
+    // Deduplicate per employee so no employee shows twice for the same date/today
+    const map = new Map<string, any>();
+    for (const record of list) {
+      if (!record.employeeId) continue;
+      const key = filterMode === "today" ? String(record.employeeId) : `${record.employeeId}_${record.date}`;
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, record);
+      } else {
+        if ((record.checkOut && !prev.checkOut) || record.id > prev.id) {
+          map.set(key, record);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [attendance, filterMode, todayDateStr]);
+
+  const totalPresent = useMemo(() => {
+    if (filterMode === "today") {
+      return displayedAttendance.filter((r: any) => r.status === "present").length;
+    }
+    return summary?.reduce((a: number, b: any) => a + (b.present ?? 0), 0) ?? 0;
+  }, [displayedAttendance, filterMode, summary]);
+
+  const totalAbsent = useMemo(() => {
+    if (filterMode === "today") {
+      return displayedAttendance.filter((r: any) => r.status === "absent").length;
+    }
+    return summary?.reduce((a: number, b: any) => a + (b.absent ?? 0), 0) ?? 0;
+  }, [displayedAttendance, filterMode, summary]);
+
+  const totalHalf = useMemo(() => {
+    if (filterMode === "today") {
+      return displayedAttendance.filter((r: any) => r.status === "half_day").length;
+    }
+    return summary?.reduce((a: number, b: any) => a + (b.halfDay ?? 0), 0) ?? 0;
+  }, [displayedAttendance, filterMode, summary]);
+
   const invalidateAttendance = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
     queryClient.invalidateQueries({ queryKey: ["/api/attendance/summary"] });
   };
-    const handleCheckout = (record: any) => {
-      const now = new Date();
-     const hours = now.getHours();
-     const minutes = String(now.getMinutes()).padStart(2, "0");
-     const ampm = hours >= 12 ? "PM" : "AM";
-     const hours12 = hours % 12 || 12;
-     const checkOut = `${String(hours12).padStart(2, "0")}:${minutes} ${ampm}`;
-      setMarkForm({
-        employeeId: record.employeeId,
-        date: record.date,
-        status: "present",
-        checkIn: record.checkIn || "",  // keep existing checkIn!
-        checkOut: checkOut,             // set current time as checkout
-      });
-      setShowMarkModal(true);
-    };
+
+  const handleCheckout = (record: any) => {
+    const now = new Date();
+    const hours = now.getHours();
+    const minutes = String(now.getMinutes()).padStart(2, "0");
+    const ampm = hours >= 12 ? "PM" : "AM";
+    const hours12 = hours % 12 || 12;
+    const checkOut = `${String(hours12).padStart(2, "0")}:${minutes} ${ampm}`;
+    const status = (record.status === "present" && isAfterOnePM(record.checkIn)) ? "half_day" : record.status;
+    setMarkForm({
+      employeeId: record.employeeId,
+      date: record.date,
+      status: status,
+      checkIn: record.checkIn || "",
+      checkOut: checkOut,
+    });
+    setShowMarkModal(true);
+  };
 
   const handleFaceSubmit = (employeeId: number): Promise<void> => {
     return new Promise((resolve, reject) => {
       const now = new Date();
-     const hours = now.getHours();
-     const minutes = String(now.getMinutes()).padStart(2, "0");
-     const ampm = hours >= 12 ? "PM" : "AM";
-     const hours12 = hours % 12 || 12;
-     const checkIn = `${String(hours12).padStart(2, "0")}:${minutes} ${ampm}`;
+      const hours = now.getHours();
+      const minutes = String(now.getMinutes()).padStart(2, "0");
+      const ampm = hours >= 12 ? "PM" : "AM";
+      const hours12 = hours % 12 || 12;
+      const checkIn = `${String(hours12).padStart(2, "0")}:${minutes} ${ampm}`;
+      const status = isAfterOnePM(checkIn) ? "half_day" : "present";
       markAttendance.mutate(
-        { data: { records: [{ employeeId, date: todayStr(), status: "present", checkIn, checkOut: null }] } },
+        { data: { records: [{ employeeId, date: todayStr(), status, checkIn, checkOut: null }] } },
         { onSuccess: () => { invalidateAttendance(); resolve(); }, onError: reject }
       );
     });
   };
-
-  const topPadding = Platform.OS === "web" ? 67 : 0;
 
   const prevMonth = () => {
     if (month === 1) { setMonth(12); setYear(y => y - 1); }
@@ -181,10 +270,6 @@ export default function AttendanceScreen() {
     setMonth(nm); setYear(ny);
   };
 
-  const totalPresent = summary?.reduce((a: number, b: any) => a + (b.present ?? 0), 0) ?? 0;
-  const totalAbsent = summary?.reduce((a: number, b: any) => a + (b.absent ?? 0), 0) ?? 0;
-  const totalHalf = summary?.reduce((a: number, b: any) => a + (b.halfDay ?? 0), 0) ?? 0;
-
   const handleMark = () => {
     if (!markAll && !markForm.employeeId) {
       Alert.alert("Error", "Select an employee.");
@@ -196,11 +281,13 @@ export default function AttendanceScreen() {
     }
 
     let records: any[] = [];
+    const calcStatus = (st: string, inT?: string) => (st === "present" && isAfterOnePM(inT)) ? "half_day" : st;
+
     if (markAll) {
       records = (employees ?? []).map((e: any) => ({
         employeeId: e.id,
         date: markForm.date,
-        status: bulkStatus,
+        status: calcStatus(bulkStatus, markForm.checkIn),
         checkIn: markForm.checkIn || null,
         checkOut: markForm.checkOut || null,
       }));
@@ -208,7 +295,7 @@ export default function AttendanceScreen() {
       records = [{
         employeeId: markForm.employeeId!,
         date: markForm.date,
-        status: markForm.status,
+        status: calcStatus(markForm.status, markForm.checkIn),
         checkIn: markForm.checkIn || null,
         checkOut: markForm.checkOut || null,
       }];
@@ -226,6 +313,60 @@ export default function AttendanceScreen() {
         },
         onError: () => Alert.alert("Error", "Failed to mark attendance."),
       }
+    );
+  };
+
+  const handleBulkCheckOut = () => {
+    const tStr = todayStr();
+    const openRecords = (attendance ?? []).filter(
+      (a: any) => a.date === tStr && a.checkIn && !a.checkOut
+    );
+
+    if (openRecords.length === 0) {
+      Alert.alert("No Open Check-Ins", "There are no employees currently checked in for today.");
+      return;
+    }
+
+    const now = new Date();
+    const hours = now.getHours();
+    const minutes = String(now.getMinutes()).padStart(2, "0");
+    const ampm = hours >= 12 ? "PM" : "AM";
+    const hours12 = hours % 12 || 12;
+    const nowTime = `${String(hours12).padStart(2, "0")}:${minutes} ${ampm}`;
+
+    Alert.alert(
+      "Company Early Exit",
+      `Check out ALL ${openRecords.length} checked-in employee(s) at ${nowTime} as Full Day Present?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: `Check Out ${openRecords.length} Staff`,
+          onPress: () => {
+            const recordsToSubmit = openRecords.map((r: any) => ({
+              employeeId: r.employeeId,
+              date: tStr,
+              status: "present",
+              checkIn: r.checkIn,
+              checkOut: nowTime,
+              overrideHalfDay: true,
+              note: "Company authorized early exit",
+            }));
+
+            markAttendance.mutate(
+              { data: { records: recordsToSubmit } },
+              {
+                onSuccess: () => {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                  setShowMarkModal(false);
+                  invalidateAttendance();
+                  Alert.alert("Success", `Checked out ${openRecords.length} employee(s) as Full Day Present.`);
+                },
+                onError: () => Alert.alert("Error", "Failed to check out employees."),
+              }
+            );
+          },
+        },
+      ]
     );
   };
 
@@ -276,15 +417,91 @@ export default function AttendanceScreen() {
         <SummaryChip label="Half Day" count={totalHalf} color="#D97706" bg="#FEF3C7" />
       </View>
 
+      {/* Filter Tabs */}
+      <View style={[styles.filterBarContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Pressable
+          style={[
+            styles.filterTab,
+            filterMode === "today" && { backgroundColor: colors.primary },
+          ]}
+          onPress={() => {
+            Haptics.selectionAsync();
+            setFilterMode("today");
+          }}
+        >
+          <Ionicons
+            name="today-outline"
+            size={14}
+            color={filterMode === "today" ? "#fff" : colors.mutedForeground}
+          />
+          <Text
+            style={[
+              styles.filterTabText,
+              { color: filterMode === "today" ? "#fff" : colors.mutedForeground },
+            ]}
+          >
+            Today's Attendance
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[
+            styles.filterTab,
+            filterMode === "month" && { backgroundColor: colors.primary },
+          ]}
+          onPress={() => {
+            Haptics.selectionAsync();
+            setFilterMode("month");
+          }}
+        >
+          <Ionicons
+            name="calendar-outline"
+            size={14}
+            color={filterMode === "month" ? "#fff" : colors.mutedForeground}
+          />
+          <Text
+            style={[
+              styles.filterTabText,
+              { color: filterMode === "month" ? "#fff" : colors.mutedForeground },
+            ]}
+          >
+            All Month
+          </Text>
+        </Pressable>
+      </View>
+
       {isLoading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} size="large" />
         </View>
       ) : (
         <FlatList
-          data={attendance ?? []}
+          data={displayedAttendance}
           keyExtractor={(r) => String(r.id)}
-          renderItem={({ item }) => <AttendanceRow record={item} colors={colors} onCheckout={handleCheckout} />}
+          initialNumToRender={10}
+          maxToRenderPerBatch={5}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS !== "web"}
+          renderItem={({ item }) => (
+            <AttendanceRow
+              record={item}
+              colors={colors}
+              onCheckout={handleCheckout}
+              onPress={(record) => {
+                if (!record.employeeId) return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                router.push({
+                  pathname: "/(tabs)/employees/[id]",
+                  params: {
+                    id: String(record.employeeId),
+                    month: String(month - 1),
+                    year: String(year),
+                    tab: "attendance",
+                    from: "attendance",
+                  },
+                });
+              }}
+            />
+          )}
           contentContainerStyle={[
             styles.list,
             { paddingBottom: insets.bottom + (Platform.OS === "web" ? 34 : 100) },
@@ -293,7 +510,9 @@ export default function AttendanceScreen() {
           ListEmptyComponent={
             <View style={styles.center}>
               <Ionicons name="calendar-outline" size={48} color={colors.mutedForeground} />
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No attendance records</Text>
+              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+                {filterMode === "today" ? "No attendance marked for today" : "No attendance records"}
+              </Text>
             </View>
           }
         />
@@ -316,6 +535,23 @@ export default function AttendanceScreen() {
           >
             <Ionicons name={markAll ? "checkbox" : "square-outline"} size={20} color={markAll ? colors.primary : colors.mutedForeground} />
             <Text style={[styles.markAllText, { color: colors.foreground }]}>Mark all employees for this date</Text>
+          </Pressable>
+
+          {/* Company Early Exit / Bulk Check-Out */}
+          <Pressable
+            style={styles.earlyExitRow}
+            onPress={handleBulkCheckOut}
+          >
+            <Ionicons name="log-out-outline" size={20} color="#7C3AED" />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: "#7C3AED" }}>
+                Company Early Exit (Bulk Check-Out)
+              </Text>
+              <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: "#6B21A8", marginTop: 2 }}>
+                Check out all currently checked-in staff as Full Day Present
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#7C3AED" />
           </Pressable>
 
           {!markAll && (
@@ -485,18 +721,55 @@ const styles = StyleSheet.create({
   },
   markBtnText: { color: "#fff", fontSize: 12, fontFamily: "Inter_600SemiBold" },
   chips: { flexDirection: "row", paddingHorizontal: 16, gap: 10, marginBottom: 12 },
-  chip: { flex: 1, borderRadius: 12, padding: 12, alignItems: "center" },
-  chipCount: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  chipLabel: { fontSize: 11, fontFamily: "Inter_500Medium" },
-  list: { paddingHorizontal: 16, paddingTop: 4, gap: 8 },
-  row: {
-    flexDirection: "row", alignItems: "center", borderRadius: 14,
-    padding: 12, borderWidth: 1, gap: 12,
+  chip: {
+    flex: 1,
+    borderRadius: 16,
+    padding: 12,
+    alignItems: "center",
+    borderWidth: 1,
+    ...Platform.select({
+      ios: { shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 3 },
+      android: { elevation: 1 },
+    }),
   },
-  rowAvatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  chipCount: { fontSize: 24, fontFamily: "Inter_700Bold" },
+  chipLabel: { fontSize: 11, fontFamily: "Inter_600SemiBold", marginTop: 1 },
+  filterBarContainer: {
+    flexDirection: "row",
+    marginHorizontal: 16,
+    marginBottom: 14,
+    padding: 4,
+    borderRadius: 24,
+    borderWidth: 1,
+    gap: 4,
+  },
+  filterTab: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  filterTabText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  list: { paddingHorizontal: 16, paddingTop: 2, gap: 10 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    gap: 12,
+    ...Platform.select({
+      ios: { shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 5 },
+      android: { elevation: 1 },
+    }),
+  },
+  rowAvatar: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
   rowAvatarText: { fontSize: 16, fontFamily: "Inter_700Bold" },
   rowInfo: { flex: 1 },
-  rowName: { fontSize: 14, fontFamily: "Inter_600SemiBold", marginBottom: 2 },
+  rowName: { fontSize: 15, fontFamily: "Inter_600SemiBold", marginBottom: 2 },
   rowDate: { fontSize: 12, fontFamily: "Inter_400Regular" },
   rowBadge: {
     flexDirection: "row", alignItems: "center", gap: 4,
@@ -510,7 +783,18 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 20, fontFamily: "Inter_700Bold" },
   markAllRow: {
     flexDirection: "row", alignItems: "center", gap: 10,
-    borderRadius: 12, borderWidth: 1, padding: 14, marginBottom: 20,
+    borderRadius: 12, borderWidth: 1, padding: 14, marginBottom: 12,
+  },
+  earlyExitRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: "#7C3AED",
+    backgroundColor: "#EDECFE",
+    padding: 14,
+    marginBottom: 20,
   },
   markAllText: { fontSize: 14, fontFamily: "Inter_500Medium", flex: 1 },
   fieldLabel: { fontSize: 12, fontFamily: "Inter_600SemiBold", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 },

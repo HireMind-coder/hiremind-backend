@@ -20,6 +20,7 @@ import billingRouter from "./billing";
 import myLeavesRouter from "./myLeaves";
 import documentsRouter from "./documents";
 import referralsRouter from "./referrals";
+import leavePolicyRouter from "./leavePolicy";
 
 const router: IRouter = Router();
 
@@ -44,5 +45,6 @@ router.use(billingRouter);
 router.use(myLeavesRouter);
 router.use(documentsRouter);
 router.use(referralsRouter);
+router.use(leavePolicyRouter);
 
 export default router;

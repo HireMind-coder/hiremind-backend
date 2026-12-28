@@ -54,7 +54,7 @@ router.post("/auth/register", async (req, res): Promise<void> => {
     }
   }
 
-  const token = signToken({ userId: user.id, email: user.email, role: user.role, adminId: user.id });
+  const token = signToken({ userId: user.id, email: user.email, role: user.role, adminId: user.id, name: user.name });
   res.status(201).json({
     token,
     user: {
@@ -93,6 +93,7 @@ router.post("/auth/login", async (req, res): Promise<void> => {
     email: user.email,
     role: user.role,
     adminId: user.ownerId ?? user.id, // co-admins & accountants work inside the owner's company
+    name: user.name,
   });
   res.json({
     token,

@@ -55,8 +55,9 @@ export async function ensureAttendanceSettingsTables(): Promise<void> {
       CONSTRAINT employee_devices_employee_id_employees_id_fk FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
       CONSTRAINT employee_devices_employee_device_unique UNIQUE (employee_id, device_id)
     );
-    -- Auto-Live Track
+    -- Auto-Live Track & Saturday Off Policy
     ALTER TABLE attendance_settings ADD COLUMN IF NOT EXISTS auto_live_track boolean NOT NULL DEFAULT false;
+    ALTER TABLE attendance_settings ADD COLUMN IF NOT EXISTS saturday_off_policy text NOT NULL DEFAULT '2_4';
 
     CREATE TABLE IF NOT EXISTS location_pings (
       id serial PRIMARY KEY,
@@ -75,8 +76,41 @@ export async function ensureAttendanceSettingsTables(): Promise<void> {
 
     -- keep only the last 30 days of location history
     DELETE FROM location_pings WHERE recorded_at < now() - interval '30 days';
+
+    -- Auto-update existing attendance records checked in at or after 1:00 PM to half_day
+    UPDATE attendance
+    SET status = 'half_day'
+    WHERE status = 'present'
+      AND (
+        check_in LIKE '%01:%PM%' OR check_in LIKE '%02:%PM%' OR check_in LIKE '%03:%PM%' OR
+        check_in LIKE '%04:%PM%' OR check_in LIKE '%05:%PM%' OR check_in LIKE '%06:%PM%' OR
+        check_in LIKE '%07:%PM%' OR check_in LIKE '%08:%PM%' OR check_in LIKE '%09:%PM%' OR
+        check_in LIKE '%10:%PM%' OR check_in LIKE '%11:%PM%' OR
+        check_in LIKE '13:%' OR check_in LIKE '14:%' OR check_in LIKE '15:%' OR
+        check_in LIKE '16:%' OR check_in LIKE '17:%' OR check_in LIKE '18:%' OR
+        check_in LIKE '19:%' OR check_in LIKE '20:%' OR check_in LIKE '21:%' OR
+        check_in LIKE '22:%' OR check_in LIKE '23:%'
+      );
+    -- Enterprise Attendance Audit Logs Table
+    CREATE TABLE IF NOT EXISTS attendance_audit_logs (
+      id serial PRIMARY KEY,
+      admin_id integer NOT NULL,
+      admin_name text,
+      employee_id integer NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      employee_name text,
+      attendance_id integer,
+      date text NOT NULL,
+      action text NOT NULL DEFAULT 'UPDATE',
+      previous_state text,
+      new_state text,
+      reason text,
+      ip_address text,
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS attendance_audit_logs_employee_idx ON attendance_audit_logs (employee_id);
+    CREATE INDEX IF NOT EXISTS attendance_audit_logs_admin_idx ON attendance_audit_logs (admin_id);
   `);
-  logger.info("Attendance settings tables ready");
+  logger.info("Attendance settings and audit log tables ready");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -90,6 +124,7 @@ export const DEFAULT_SETTINGS = {
   deviceVerification: false,
   blockFakeGps: false,
   autoLiveTrack: false,
+  saturdayOffPolicy: "2_4",
 };
 
 export async function getAttendanceSettings(adminId: number) {

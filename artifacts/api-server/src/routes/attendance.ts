@@ -1,10 +1,11 @@
 import { Router } from "express";
-import { db, attendanceTable, employeesTable, usersTable } from "@workspace/db";
-import { sendAttendanceEmail } from "../lib/emailService";
-import { eq, and, inArray } from "drizzle-orm";
+import { db, pool, attendanceTable, employeesTable, usersTable } from "@workspace/db";
+import { sendAttendanceEmail, sendAttendanceEditAuditEmail } from "../lib/emailService";
+import { eq, and, or, inArray } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
 import { notifyAdmin, notifyEmployee } from "../lib/pushService";
 import { enforceAttendanceRules } from "../lib/attendanceRules";
+import { logAttendanceAudit } from "../lib/attendanceAudit";
 
 import {
   MarkAttendanceBody,
@@ -15,6 +16,62 @@ import {
 } from "@workspace/api-zod";
 
 const router = Router();
+
+export function isAfterOnePM(timeStr: string | null | undefined): boolean {
+  if (!timeStr) return false;
+  const str = timeStr.trim().toUpperCase();
+
+  let hour24 = 0;
+
+  if (str.includes("AM") || str.includes("PM")) {
+    const isPM = str.includes("PM");
+    const timePart = str.replace(/(AM|PM)/g, "").trim();
+    const parts = timePart.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+
+    if (isNaN(hours)) return false;
+
+    if (isPM && hours < 12) hours += 12;
+    if (!isPM && hours === 12) hours = 0;
+
+    hour24 = hours + minutes / 60;
+  } else {
+    const parts = str.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+
+    if (isNaN(hours)) return false;
+
+    hour24 = hours + minutes / 60;
+  }
+
+  return hour24 >= 13.0; // 1:00 PM = 13:00
+}
+
+export function isBetweenOneAndTwoPM(timeStr: string | null | undefined): boolean {
+  if (!timeStr) return false;
+  const str = timeStr.trim().toUpperCase();
+  let hour24 = 0;
+  if (str.includes("AM") || str.includes("PM")) {
+    const isPM = str.includes("PM");
+    const timePart = str.replace(/(AM|PM)/g, "").trim();
+    const parts = timePart.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+    if (isNaN(hours)) return false;
+    if (isPM && hours < 12) hours += 12;
+    if (!isPM && hours === 12) hours = 0;
+    hour24 = hours + minutes / 60;
+  } else {
+    const parts = str.split(":");
+    let hours = parseInt(parts[0], 10);
+    const minutes = parseInt(parts[1] || "0", 10);
+    if (isNaN(hours)) return false;
+    hour24 = hours + minutes / 60;
+  }
+  return hour24 >= 13.0 && hour24 < 14.0;
+}
 
 function getDaysInMonth(year: number, month: number): number {
   return new Date(year, month, 0).getDate();
@@ -146,9 +203,21 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
       return;
     }
   }
+  const jwtUser = (req as any).user;
+  const editingUserId = jwtUser?.userId || jwtUser?.id || adminId;
+  const [currentAdminUser] = await db.select({ name: usersTable.name, email: usersTable.email }).from(usersTable).where(eq(usersTable.id, editingUserId)).limit(1);
+  const activeAdminName = currentAdminUser?.name || jwtUser?.name || "Admin";
+
   const results = [];
   for (const record of parsed.data.records) {
     if (!employeeMap.has(record.employeeId)) continue;
+
+    const overrideHalfDay = !!record.overrideHalfDay || !!(record as any).override_half_day;
+    const statusToSave = overrideHalfDay
+      ? record.status
+      : (record.status === "present" && (isAfterOnePM(record.checkIn) || isBetweenOneAndTwoPM(record.checkOut)))
+        ? "half_day"
+        : record.status;
 
     const existing = await db.select().from(attendanceTable)
       .where(and(
@@ -158,9 +227,10 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
 
     let att;
     if (existing.length > 0) {
+      const prevRecord = existing[0];
       [att] = await db.update(attendanceTable)
         .set({
-          status: record.status,
+          status: statusToSave,
           checkIn: record.checkIn ?? null,
           checkOut: record.checkOut ?? null,
           note: record.note ?? null,
@@ -170,11 +240,68 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
         })
         .where(eq(attendanceTable.id, existing[0].id))
         .returning();
+
+      const isStatusChanged = prevRecord.status !== att.status;
+      const isCheckInChanged = (prevRecord.checkIn || null) !== (att.checkIn || null);
+      const isCheckOutChanged = (prevRecord.checkOut || null) !== (att.checkOut || null);
+      const isEdited = isStatusChanged || isCheckInChanged || isCheckOutChanged;
+
+      if ((req as any).user?.role !== "employee" && isEdited) {
+        const empName = employeeMap.get(att.employeeId) || "Employee";
+        const adminName = activeAdminName;
+        const reasonStr = record.reason || record.note || "Admin attendance edit";
+
+        void logAttendanceAudit({
+          adminId,
+          adminName,
+          employeeId: att.employeeId,
+          employeeName: empName,
+          attendanceId: att.id,
+          date: att.date,
+          action: "UPDATE",
+          previousState: {
+            status: prevRecord.status,
+            checkIn: prevRecord.checkIn,
+            checkOut: prevRecord.checkOut,
+            note: prevRecord.note,
+          },
+          newState: {
+            status: att.status,
+            checkIn: att.checkIn,
+            checkOut: att.checkOut,
+            note: att.note,
+          },
+          reason: reasonStr,
+          ipAddress: req.ip,
+        });
+
+        // Email Alert ONLY on EDIT of existing record
+        void (async () => {
+          try {
+            const allAdmins = await db.select({ email: usersTable.email }).from(usersTable)
+              .where(or(eq(usersTable.id, adminId), eq(usersTable.ownerId, adminId), eq(usersTable.role, "admin")));
+            const adminEmails = Array.from(new Set(allAdmins.map(a => a.email).filter(Boolean)));
+
+            await sendAttendanceEditAuditEmail({
+              adminEmails,
+              adminName,
+              employeeName: empName,
+              date: att.date,
+              action: "UPDATE",
+              previousState: prevRecord,
+              newState: att,
+              reason: reasonStr,
+            });
+          } catch (err) {
+            console.error("Failed to send edit email to admins:", err);
+          }
+        })();
+      }
     } else {
       [att] = await db.insert(attendanceTable).values({
         employeeId: record.employeeId,
         date: record.date,
-        status: record.status,
+        status: statusToSave,
         checkIn: record.checkIn ?? null,
         checkOut: record.checkOut ?? null,
         note: record.note ?? null,
@@ -182,6 +309,31 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
         latitude: record.latitude ?? null,
         longitude: record.longitude ?? null,
       }).returning();
+
+      if ((req as any).user?.role !== "employee") {
+        const empName = employeeMap.get(att.employeeId) || "Employee";
+        const adminName = activeAdminName;
+        const reasonStr = record.reason || record.note || "Admin back-date attendance creation";
+
+        void logAttendanceAudit({
+          adminId,
+          adminName,
+          employeeId: att.employeeId,
+          employeeName: empName,
+          attendanceId: att.id,
+          date: att.date,
+          action: "CREATE",
+          previousState: null,
+          newState: {
+            status: att.status,
+            checkIn: att.checkIn,
+            checkOut: att.checkOut,
+            note: att.note,
+          },
+          reason: reasonStr,
+          ipAddress: req.ip,
+        });
+      }
     }
 
     results.push({
@@ -189,34 +341,6 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
       employeeName: employeeMap.get(att.employeeId) || "Unknown",
       createdAt: att.createdAt.toISOString(),
     });
-
-   // ← ADD EMAIL CODE HERE ↓
-       try {
-         const [admin] = await db.select().from(usersTable).where(eq(usersTable.id, adminId));
-         console.log("Email debug:", { adminEmail: admin?.email, checkIn: att.checkIn, checkOut: att.checkOut });
-         if (admin?.email) {
-           if (att.checkIn && !att.checkOut) {
-             await sendAttendanceEmail({
-              adminEmail: process.env.ADMIN_EMAIL || admin.email,
-               employeeName: employeeMap.get(att.employeeId) || "Employee",
-               type: "check_in",
-               time: att.checkIn,
-               date: att.date,
-             });
-           } else if (att.checkOut) {
-             await sendAttendanceEmail({
-               adminEmail: process.env.ADMIN_EMAIL || admin.email,
-               employeeName: employeeMap.get(att.employeeId) || "Employee",
-               type: "check_out",
-               time: att.checkOut,
-               date: att.date,
-             });
-           }
-         }
-       } catch (err) {
-         console.log("Email notification failed:", err);
-       }
-       // ← EMAIL CODE ENDS HERE
 
     // Push: employee check-in/out -> admin. Admin-marked (kiosk) -> that employee.
     try {
@@ -260,6 +384,9 @@ router.patch("/attendance/:id", requireAuth, async (req, res): Promise<void> => 
     return;
   }
 
+  const [existing] = await db.select().from(attendanceTable)
+    .where(eq(attendanceTable.id, params.data.id));
+
   const [att] = await db.update(attendanceTable)
     .set(parsed.data)
     .where(eq(attendanceTable.id, params.data.id))
@@ -274,30 +401,63 @@ router.patch("/attendance/:id", requireAuth, async (req, res): Promise<void> => 
   const adminEmployees = await db.select().from(employeesTable).where(eq(employeesTable.adminId, adminId));
   const employeeMap = new Map(adminEmployees.map(e => [e.id, e.name]));
 
-// Send email notification
-  try {
-    const [admin] = await db.select().from(usersTable).where(eq(usersTable.id, adminId));
-    if (admin?.email) {
-      if (att.checkIn && !att.checkOut) {
-        await sendAttendanceEmail({
-          adminEmail: process.env.ADMIN_EMAIL || admin.email,
-          employeeName: employeeMap.get(att.employeeId) || "Employee",
-          type: "check_in",
-          time: att.checkIn,
+  const isStatusChanged = existing.status !== att.status;
+  const isCheckInChanged = (existing.checkIn || null) !== (att.checkIn || null);
+  const isCheckOutChanged = (existing.checkOut || null) !== (att.checkOut || null);
+  const isEdited = isStatusChanged || isCheckInChanged || isCheckOutChanged;
+
+  if (existing && att && (req as any).user?.role !== "employee" && isEdited) {
+    const empName = employeeMap.get(att.employeeId) || "Employee";
+    const jwtUser = (req as any).user;
+    const editingUserId = jwtUser?.userId || jwtUser?.id || adminId;
+    const [currentAdminUser] = await db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, editingUserId)).limit(1);
+    const activeAdminName = currentAdminUser?.name || jwtUser?.name || "Admin";
+    const reasonStr = req.body?.reason || req.body?.note || "Admin attendance patch override";
+
+    void logAttendanceAudit({
+      adminId,
+      adminName: activeAdminName,
+      employeeId: att.employeeId,
+      employeeName: empName,
+      attendanceId: att.id,
+      date: att.date,
+      action: "OVERRIDE",
+      previousState: {
+        status: existing.status,
+        checkIn: existing.checkIn,
+        checkOut: existing.checkOut,
+        note: existing.note,
+      },
+      newState: {
+        status: att.status,
+        checkIn: att.checkIn,
+        checkOut: att.checkOut,
+        note: att.note,
+      },
+      reason: reasonStr,
+      ipAddress: req.ip,
+    });
+
+    void (async () => {
+      try {
+        const allAdmins = await db.select({ email: usersTable.email }).from(usersTable)
+          .where(or(eq(usersTable.id, adminId), eq(usersTable.ownerId, adminId), eq(usersTable.role, "admin")));
+        const adminEmails = Array.from(new Set(allAdmins.map(a => a.email).filter(Boolean)));
+
+        await sendAttendanceEditAuditEmail({
+          adminEmails,
+          adminName: activeAdminName,
+          employeeName: empName,
           date: att.date,
+          action: "OVERRIDE",
+          previousState: existing,
+          newState: att,
+          reason: reasonStr,
         });
-      } else if (att.checkOut) {
-        await sendAttendanceEmail({
-          adminEmail: process.env.ADMIN_EMAIL || admin.email,
-          employeeName: employeeMap.get(att.employeeId) || "Employee",
-          type: "check_out",
-          time: att.checkOut,
-          date: att.date,
-        });
+      } catch (err) {
+        console.error("Failed to send patch audit email to admins:", err);
       }
-    }
-  } catch (err) {
-    console.log("Email notification failed patch:", err);
+    })();
   }
 
   res.json({
@@ -305,6 +465,60 @@ router.patch("/attendance/:id", requireAuth, async (req, res): Promise<void> => 
     employeeName: employeeMap.get(att.employeeId) || "Unknown",
     createdAt: att.createdAt.toISOString(),
   });
+});
+
+// ─── Attendance Audit Logs ──────────────────────────────────────────────────
+router.get("/attendance-audit-logs", requireAuth, async (req, res): Promise<void> => {
+  const { adminId } = (req as any).user;
+  const { employeeId, date, limit = "50", offset = "0" } = req.query;
+
+  try {
+    let query = `
+      SELECT
+        id,
+        admin_id as "adminId",
+        admin_name as "adminName",
+        employee_id as "employeeId",
+        employee_name as "employeeName",
+        attendance_id as "attendanceId",
+        date,
+        action,
+        previous_state as "previousState",
+        new_state as "newState",
+        reason,
+        ip_address as "ipAddress",
+        created_at as "createdAt"
+      FROM attendance_audit_logs
+      WHERE admin_id = $1
+    `;
+    const values: any[] = [adminId];
+
+    if (employeeId) {
+      values.push(Number(employeeId));
+      query += ` AND employee_id = $${values.length}`;
+    }
+
+    if (date) {
+      values.push(String(date));
+      query += ` AND date = $${values.length}`;
+    }
+
+    query += ` ORDER BY created_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`;
+    values.push(Number(limit) || 50, Number(offset) || 0);
+
+    const resDb = await pool.query(query, values);
+    const rows = resDb.rows.map((r: any) => ({
+      ...r,
+      previousState: r.previousState ? JSON.parse(r.previousState) : null,
+      newState: r.newState ? JSON.parse(r.newState) : null,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+    }));
+
+    res.json(rows);
+  } catch (err) {
+    console.error("[AuditLogs] Failed to fetch audit logs:", err);
+    res.status(500).json({ error: "Failed to fetch attendance audit logs" });
+  }
 });
 
 // ─── Today's check-in/out status for a single employee ─────────────────────

@@ -5,6 +5,8 @@ import { requireAuth } from "../lib/auth";
 import { checkStaffLimit } from "../lib/billing";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { mkdirSync, writeFileSync } from "fs";
+import path from "path";
 import {
   CreateEmployeeBody,
   UpdateEmployeeBody,
@@ -248,7 +250,7 @@ if (!valid) {
       email: employee.email,
     },
     process.env.JWT_SECRET!,
-    { expiresIn: "30d" }
+    { expiresIn: "3650d" } // 10 Years / Permanent Token
   );
 
   res.json({
@@ -260,8 +262,56 @@ if (!valid) {
       role: employee.role,
       department: employee.department,
       adminId: employee.adminId,
+      facePhotoUrl: employee.facePhotoUrl,
+      photoUrl: employee.facePhotoUrl,
     }
   });
+});
+
+// Upload/Update employee profile photo
+router.post("/me/photo", requireAuth, async (req, res): Promise<void> => {
+  const { photoBase64 } = req.body;
+  if (!photoBase64) {
+    res.status(400).json({ error: "photoBase64 is required" });
+    return;
+  }
+
+  const raw = typeof photoBase64 === "string" ? photoBase64 : "";
+  const clean = raw.replace(/^data:image\/\w+;base64,/, "");
+  if (!clean) {
+    res.status(400).json({ error: "Invalid image data" });
+    return;
+  }
+
+  const buf = Buffer.from(clean, "base64");
+  if (buf.length > 6 * 1024 * 1024) {
+    res.status(400).json({ error: "Photo size must be less than 6 MB" });
+    return;
+  }
+
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50;
+  const isJpg = buf[0] === 0xff && buf[1] === 0xd8;
+  const ext = isPng ? "png" : "jpg";
+
+  const PHOTOS_DIR = path.join(process.cwd(), "uploads", "photos");
+  mkdirSync(PHOTOS_DIR, { recursive: true });
+
+  const userRole = (req as any).user.role;
+  const userId = (req as any).user.id || (req as any).user.userId;
+  const employeeId = (req as any).user.employeeId;
+
+  const filename = `profile-${userRole === "employee" ? employeeId : userId}-${Date.now()}.${ext}`;
+  writeFileSync(path.join(PHOTOS_DIR, filename), buf);
+
+  const photoUrl = `/api/uploads/photos/${filename}`;
+
+  if (userRole === "employee" && employeeId) {
+    await db.update(employeesTable)
+      .set({ facePhotoUrl: photoUrl })
+      .where(eq(employeesTable.id, employeeId));
+  }
+
+  res.json({ photoUrl, facePhotoUrl: photoUrl });
 });
 
 // Admin reset employee password

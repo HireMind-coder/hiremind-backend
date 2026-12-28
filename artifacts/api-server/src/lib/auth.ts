@@ -12,10 +12,11 @@ export interface JwtPayload {
   email: string;
   role: string;
   adminId: number;
+  name?: string;
 }
 
 export function signToken(payload: JwtPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "30d" });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: "3650d" }); // 10 Years / Permanent Token
 }
 
 export function verifyToken(token: string): JwtPayload {

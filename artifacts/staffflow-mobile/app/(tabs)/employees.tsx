@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, memo, useCallback } from "react";
 import {
   View, Text, StyleSheet, FlatList, Pressable, TextInput,
   ActivityIndicator, Platform, Modal, ScrollView,
@@ -101,7 +101,7 @@ const dropStyles = StyleSheet.create({
 });
 
 // ─── Employee Card ────────────────────────────────────────────────────────────
-function EmployeeCard({ employee, colors, onEdit, onDelete, onEnroll }: {
+const EmployeeCard = memo(function EmployeeCard({ employee, colors, onEdit, onDelete, onEnroll }: {
   employee: any; colors: any; onEdit: (e: any) => void; onDelete: (id: number) => void; onEnroll: (e: any) => void;
 }) {
   const isActive = employee.status === "active";
@@ -158,7 +158,7 @@ function EmployeeCard({ employee, colors, onEdit, onDelete, onEnroll }: {
       </View>
     </Pressable>
   );
-}
+});
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function EmployeesScreen() {
@@ -287,6 +287,10 @@ export default function EmployeesScreen() {
         <FlatList
           data={employees ?? []}
           keyExtractor={(e) => String(e.id)}
+          initialNumToRender={10}
+          maxToRenderPerBatch={5}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS !== "web"}
           renderItem={({ item }) => (
             <EmployeeCard employee={item} colors={colors} onEdit={openEdit} onDelete={() => setConfirmDeleteId(item.id)} onEnroll={setEnrollTarget} />
           )}

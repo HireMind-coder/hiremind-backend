@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, memo } from "react";
 import {
   View,
   Text,
@@ -21,6 +21,7 @@ import * as Haptics from "expo-haptics";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { useColors } from "@/hooks/useColors";
+import { useAttendanceSettings } from "@/hooks/useAttendanceSettings";
 import {
   useListEmployees,
   useListAttendance,
@@ -54,13 +55,54 @@ const STATUS_CONFIG: Record<string, { color: string; bg: string; border: string 
   none:      { color: "#9CA3AF", bg: "#E5E7EB", border: "#E5E7EB" },
 };
 
-function getDateStatus(dateStr: string, records: any[], dayOfWeek: number) {
+function isSaturdayOff(date: Date, policy: string = "2_4"): boolean {
+  if (policy === "all") return true;
+  if (policy === "none") return false;
+  const dayOfMonth = date.getDate();
+  const occ = Math.ceil(dayOfMonth / 7);
+  if (policy === "2_4") return occ === 2 || occ === 4;
+  if (policy === "1_3") return occ === 1 || occ === 3;
+  return false;
+}
+
+function isWeekOff(dateStr: string, saturdayPolicy: string = "2_4"): boolean {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length < 3) return false;
+  const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
+  const dayOfWeek = dateObj.getDay();
+  if (dayOfWeek === 0) return true; // Sunday is ALWAYS week off
+  if (dayOfWeek === 6) return isSaturdayOff(dateObj, saturdayPolicy);
+  return false;
+}
+
+function getDateStatus(dateStr: string, records: any[], saturdayPolicy: string = "2_4") {
+  const parts = dateStr.split("-").map(Number);
+  const cellDate = new Date(parts[0], parts[1] - 1, parts[2]);
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const isPast = cellDate < today;
+
   const rec = records.find((r) => r.date?.startsWith(dateStr));
+  const weekOff = isWeekOff(dateStr, saturdayPolicy);
+
   if (rec) {
+    if (rec.status === "absent" && weekOff && !rec.checkIn && !rec.checkOut) {
+      return { status: "week_off", isLate: false, record: rec };
+    }
     const isLate = rec.checkIn && rec.checkIn > "09:30:00";
     return { status: rec.status, isLate, record: rec };
   }
-  if (dayOfWeek === 0 || dayOfWeek === 6) return { status: "week_off", isLate: false, record: null };
+
+  if (weekOff) {
+    return { status: "week_off", isLate: false, record: null };
+  }
+
+  if (isPast) {
+    return { status: "absent", isLate: false, record: null };
+  }
+
   return { status: "none", isLate: false, record: null };
 }
 
@@ -80,7 +122,7 @@ const CAL_GAP = 3;
 const CELL_SIZE = Math.floor((SCREEN_WIDTH - 32 - CAL_PADDING * 2 - CAL_GAP * 6) / 7);
 
 // ─── Calendar Cell ────────────────────────────────────────────────────────────
-function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
+const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
   day: number; statusKey: string; isLate: boolean;
   isFuture: boolean; isToday: boolean; onPress: () => void;
 }) {
@@ -98,7 +140,7 @@ function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
       {isLate && !isFuture && <Text style={calSt.late}>LATE</Text>}
     </Pressable>
   );
-}
+});
 
 const calSt = StyleSheet.create({
   cell: {
@@ -110,23 +152,34 @@ const calSt = StyleSheet.create({
 });
 
 // ─── Summary Strip ────────────────────────────────────────────────────────────
-function SummaryStrip({ records, month, year }: { records: any[]; month: number; year: number }) {
-  const monthStr = `${year}-${String(month + 1).padStart(2, "0")}`;
+const SummaryStrip = memo(function SummaryStrip({ records, month, year, saturdayPolicy = "2_4" }: { records: any[]; month: number; year: number; saturdayPolicy?: string }) {
+  const items = useMemo(() => {
+    const totalDays = new Date(year, month + 1, 0).getDate();
 
-  const filtered  = records.filter((r) => r.date?.startsWith(monthStr));
-  const present   = filtered.filter((r) => r.status === "present").length;
-  const absent    = filtered.filter((r) => r.status === "absent").length;
-  const halfDay   = filtered.filter((r) => r.status === "half_day").length;
-  const paidLeave = filtered.filter((r) => r.status === "paid_leave").length;
-  const weekOff   = filtered.filter((r) => r.status === "week_off").length;
+    let present = 0;
+    let absent = 0;
+    let halfDay = 0;
+    let paidLeave = 0;
+    let weekOff = 0;
 
-  const items = [
-    { label: "Present",    value: present,   color: "#16A34A", bg: "#DCFCE7" },
-    { label: "Absent",     value: absent,    color: "#DC2626", bg: "#FEE2E2" },
-    { label: "Half day",   value: halfDay,   color: "#D97706", bg: "#FEF3C7" },
-    { label: "Paid Leave", value: paidLeave, color: "#7C3AED", bg: "#EDE9FE" },
-    { label: "Week Off",   value: weekOff,   color: "#6B7280", bg: "#F3F4F6" },
-  ];
+    for (let d = 1; d <= totalDays; d++) {
+      const dStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const st = getDateStatus(dStr, records, saturdayPolicy);
+      if (st.status === "present") present++;
+      else if (st.status === "absent") absent++;
+      else if (st.status === "half_day") halfDay++;
+      else if (st.status === "paid_leave") paidLeave++;
+      else if (st.status === "week_off") weekOff++;
+    }
+
+    return [
+      { label: "Present",    value: present,   color: "#16A34A", bg: "#DCFCE7" },
+      { label: "Absent",     value: absent,    color: "#DC2626", bg: "#FEE2E2" },
+      { label: "Half day",   value: halfDay,   color: "#D97706", bg: "#FEF3C7" },
+      { label: "Paid Leave", value: paidLeave, color: "#7C3AED", bg: "#EDE9FE" },
+      { label: "Week Off",   value: weekOff,   color: "#6B7280", bg: "#F3F4F6" },
+    ];
+  }, [records, month, year, saturdayPolicy]);
 
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ paddingHorizontal: 16, marginBottom: 10 }}>
@@ -138,13 +191,23 @@ function SummaryStrip({ records, month, year }: { records: any[]; month: number;
       ))}
     </ScrollView>
   );
-}
+});
 
 const sumSt = StyleSheet.create({
   chip: { borderLeftWidth: 3, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10, marginRight: 8, minWidth: 84, alignItems: "center" },
   label: { fontSize: 11, fontFamily: "Inter_500Medium", marginBottom: 2 },
   value: { fontSize: 22, fontFamily: "Inter_700Bold" },
 });
+
+// ─── Date Detail Modal (check-in / check-out + mark status) ──────────────────
+function getCurrentFormattedTime(): string {
+  const n = new Date();
+  const h = n.getHours();
+  const m = String(n.getMinutes()).padStart(2, "0");
+  const ampm = h >= 12 ? "PM" : "AM";
+  const hours12 = h % 12 || 12;
+  return `${String(hours12).padStart(2, "0")}:${m} ${ampm}`;
+}
 
 // ─── Date Detail Modal (check-in / check-out + mark status) ──────────────────
 function DateDetailModal({
@@ -154,10 +217,17 @@ function DateDetailModal({
   existingRecord: any; colors: any; onClose: () => void; onSuccess: () => void;
 }) {
   const markAttendance = useMarkAttendance();
-  const [status, setStatus] = useState<string>(existingRecord?.status ?? "present");
+  const [status, setStatus] = useState<string>("present");
+  const [checkIn, setCheckIn] = useState<string>("");
+  const [checkOut, setCheckOut] = useState<string>("");
 
-  // sync status when modal opens for a different day
-  useMemo(() => { setStatus(existingRecord?.status ?? "present"); }, [existingRecord, dateStr]);
+  useEffect(() => {
+    if (visible) {
+      setStatus(existingRecord?.status ?? "present");
+      setCheckIn(existingRecord?.checkIn ?? "");
+      setCheckOut(existingRecord?.checkOut ?? "");
+    }
+  }, [visible, existingRecord, dateStr]);
 
   const OPTS = [
     { value: "present",    label: "Present",    color: "#16A34A", bg: "#DCFCE7" },
@@ -168,14 +238,26 @@ function DateDetailModal({
 
   const handleSave = () => {
     markAttendance.mutate(
-      { data: { employeeId, date: dateStr, status } },
+      {
+        data: {
+          records: [
+            {
+              employeeId,
+              date: dateStr,
+              status,
+              checkIn: checkIn.trim() || null,
+              checkOut: checkOut.trim() || null,
+            },
+          ],
+        },
+      },
       {
         onSuccess: () => {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           onSuccess();
           onClose();
         },
-        onError: () => Alert.alert("Error", "Could not mark attendance."),
+        onError: () => Alert.alert("Error", "Could not save attendance."),
       }
     );
   };
@@ -187,64 +269,105 @@ function DateDetailModal({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={dtSt.overlay} onPress={onClose}>
-        <Pressable style={[dtSt.sheet, { backgroundColor: colors.card }]}>
-          {/* Header */}
-          <View style={dtSt.sheetHeader}>
-            <Text style={[dtSt.sheetTitle, { color: colors.foreground }]}>{displayDate}</Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Ionicons name="close" size={22} color={colors.mutedForeground} />
-            </Pressable>
-          </View>
-
-          {/* Check-in / Check-out row */}
-          <View style={[dtSt.timeRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
-            <View style={dtSt.timeCell}>
-              <Ionicons name="log-in-outline" size={18} color="#16A34A" />
-              <Text style={[dtSt.timeLabel, { color: colors.mutedForeground }]}>Check In</Text>
-              <Text style={[dtSt.timeValue, { color: colors.foreground }]}>
-                {formatTime(existingRecord?.checkIn)}
-              </Text>
-            </View>
-            <View style={[dtSt.timeDivider, { backgroundColor: colors.border }]} />
-            <View style={dtSt.timeCell}>
-              <Ionicons name="log-out-outline" size={18} color="#DC2626" />
-              <Text style={[dtSt.timeLabel, { color: colors.mutedForeground }]}>Check Out</Text>
-              <Text style={[dtSt.timeValue, { color: colors.foreground }]}>
-                {formatTime(existingRecord?.checkOut)}
-              </Text>
-            </View>
-          </View>
-
-          {/* Status options
-          <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>MARK ATTENDANCE</Text>
-          <View style={dtSt.opts}>
-            {OPTS.map((o) => (
-              <Pressable
-                key={o.value}
-                onPress={() => setStatus(o.value)}
-                style={[
-                  dtSt.opt,
-                  { backgroundColor: o.bg, borderColor: status === o.value ? o.color : "transparent" },
-                  status === o.value && { borderWidth: 2 },
-                ]}
-              >
-                <Text style={[dtSt.optLabel, { color: o.color }]}>{o.label}</Text>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={{ width: "100%" }}
+        >
+          <Pressable style={[dtSt.sheet, { backgroundColor: colors.card }]} onPress={(e) => e.stopPropagation?.()}>
+            {/* Header */}
+            <View style={dtSt.sheetHeader}>
+              <Text style={[dtSt.sheetTitle, { color: colors.foreground }]}>{displayDate}</Text>
+              <Pressable onPress={onClose} hitSlop={8}>
+                <Ionicons name="close" size={22} color={colors.mutedForeground} />
               </Pressable>
-            ))}
-          </View>
-             */}
-          {/* Save
-          <Pressable
-            style={[dtSt.saveBtn, { backgroundColor: colors.primary }]}
-            onPress={handleSave}
-            disabled={markAttendance.isPending}
-          >
-            {markAttendance.isPending
-              ? <ActivityIndicator color="#fff" size="small" />
-              : <Text style={dtSt.saveBtnText}>Save</Text>}
+            </View>
+
+            {/* Status options */}
+            <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>ATTENDANCE STATUS</Text>
+            <View style={dtSt.opts}>
+              {OPTS.map((o) => (
+                <Pressable
+                  key={o.value}
+                  onPress={() => setStatus(o.value)}
+                  style={[
+                    dtSt.opt,
+                    { backgroundColor: o.bg, borderColor: status === o.value ? o.color : "transparent" },
+                    status === o.value && { borderWidth: 2 },
+                  ]}
+                >
+                  <Text style={[dtSt.optLabel, { color: o.color }]}>{o.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* Check In / Check Out Editable Inputs */}
+            <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>CHECK-IN & CHECK-OUT TIME</Text>
+            <View style={dtSt.timeInputsRow}>
+              {/* Check In */}
+              <View style={dtSt.timeInputCol}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                  <Text style={[dtSt.inputSubLabel, { color: colors.mutedForeground }]}>Check In</Text>
+                  <Pressable onPress={() => setCheckIn(getCurrentFormattedTime())} hitSlop={6}>
+                    <Text style={{ fontSize: 11, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>Now</Text>
+                  </Pressable>
+                </View>
+                <View style={[dtSt.inputBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                  <Ionicons name="log-in-outline" size={16} color="#16A34A" style={{ marginRight: 6 }} />
+                  <TextInput
+                    style={[dtSt.textInput, { color: colors.foreground }]}
+                    value={checkIn}
+                    onChangeText={setCheckIn}
+                    placeholder="09:00 AM"
+                    placeholderTextColor={colors.mutedForeground}
+                  />
+                  {checkIn ? (
+                    <Pressable onPress={() => setCheckIn("")} hitSlop={6}>
+                      <Ionicons name="close-circle" size={14} color={colors.mutedForeground} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
+              {/* Check Out */}
+              <View style={dtSt.timeInputCol}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                  <Text style={[dtSt.inputSubLabel, { color: colors.mutedForeground }]}>Check Out</Text>
+                  <Pressable onPress={() => setCheckOut(getCurrentFormattedTime())} hitSlop={6}>
+                    <Text style={{ fontSize: 11, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>Now</Text>
+                  </Pressable>
+                </View>
+                <View style={[dtSt.inputBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                  <Ionicons name="log-out-outline" size={16} color="#DC2626" style={{ marginRight: 6 }} />
+                  <TextInput
+                    style={[dtSt.textInput, { color: colors.foreground }]}
+                    value={checkOut}
+                    onChangeText={setCheckOut}
+                    placeholder="06:00 PM"
+                    placeholderTextColor={colors.mutedForeground}
+                  />
+                  {checkOut ? (
+                    <Pressable onPress={() => setCheckOut("")} hitSlop={6}>
+                      <Ionicons name="close-circle" size={14} color={colors.mutedForeground} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            </View>
+
+            {/* Save */}
+            <Pressable
+              style={[dtSt.saveBtn, { backgroundColor: colors.primary, marginTop: 8 }]}
+              onPress={handleSave}
+              disabled={markAttendance.isPending}
+            >
+              {markAttendance.isPending ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={dtSt.saveBtnText}>Save Attendance</Text>
+              )}
+            </Pressable>
           </Pressable>
-           */}
-        </Pressable>
+        </KeyboardAvoidingView>
       </Pressable>
     </Modal>
   );
@@ -252,19 +375,26 @@ function DateDetailModal({
 
 const dtSt = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 36 },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 32 },
   sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   sheetTitle: { fontSize: 17, fontFamily: "Inter_700Bold" },
-  timeRow: { flexDirection: "row", borderRadius: 14, borderWidth: 1, marginBottom: 20, overflow: "hidden" },
-  timeCell: { flex: 1, alignItems: "center", paddingVertical: 14, gap: 4 },
-  timeDivider: { width: 1 },
-  timeLabel: { fontSize: 11, fontFamily: "Inter_500Medium" },
-  timeValue: { fontSize: 16, fontFamily: "Inter_700Bold" },
-  sectionLabel: { fontSize: 11, fontFamily: "Inter_600SemiBold", letterSpacing: 0.5, marginBottom: 10 },
-  opts: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 20 },
-  opt: { flex: 1, minWidth: "45%", borderRadius: 12, paddingVertical: 14, alignItems: "center" },
-  optLabel: { fontSize: 14, fontFamily: "Inter_700Bold" },
-  saveBtn: { borderRadius: 12, height: 50, alignItems: "center", justifyContent: "center" },
+  sectionLabel: { fontSize: 11, fontFamily: "Inter_600SemiBold", letterSpacing: 0.5, marginBottom: 8 },
+  opts: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 },
+  opt: { flex: 1, minWidth: "22%", borderRadius: 10, paddingVertical: 10, alignItems: "center" },
+  optLabel: { fontSize: 12, fontFamily: "Inter_700Bold" },
+  timeInputsRow: { flexDirection: "row", gap: 12, marginBottom: 16 },
+  timeInputCol: { flex: 1 },
+  inputSubLabel: { fontSize: 11, fontFamily: "Inter_500Medium" },
+  inputBox: {
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  textInput: { flex: 1, fontSize: 13, fontFamily: "Inter_400Regular" },
+  saveBtn: { borderRadius: 12, height: 48, alignItems: "center", justifyContent: "center" },
   saveBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_700Bold" },
 });
 
@@ -468,6 +598,7 @@ const edSt = StyleSheet.create({
 // ─── Salary Tab ───────────────────────────────────────────────────────────────
 function SalaryTab({ employee, records }: { employee: any; records: any[] }) {
   const colors = useColors();
+  const router = useRouter();
   const present   = records.filter((r) => r.status === "present").length;
   const halfDays  = records.filter((r) => r.status === "half_day").length;
   const paidLeave = records.filter((r) => r.status === "paid_leave").length;
@@ -501,7 +632,25 @@ function SalaryTab({ employee, records }: { employee: any; records: any[] }) {
         </View>
       </View>
       <View style={[salSt.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[salSt.heading, { color: colors.mutedForeground }]}>Employee Info</Text>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <Text style={[salSt.heading, { color: colors.mutedForeground, marginBottom: 0 }]}>Employee Info</Text>
+          <Pressable
+            onPress={() => router.push({
+              pathname: "/employee-notice" as never,
+              params: {
+                employeeId: String(employee.id),
+                name: employee.name,
+                noticeStart: employee.noticeStartDate ?? (employee as any).notice_start_date ?? "",
+                lastWorkingDay: employee.lastWorkingDay ?? (employee as any).last_working_day ?? "",
+              } as never,
+            })}
+            style={{ backgroundColor: (employee.noticeStartDate || (employee as any).notice_start_date) ? "#FEE2E2" : colors.muted, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}
+          >
+            <Text style={{ color: (employee.noticeStartDate || (employee as any).notice_start_date) ? "#DC2626" : colors.foreground, fontSize: 12, fontFamily: "Inter_600SemiBold" }}>
+              {(employee.noticeStartDate || (employee as any).notice_start_date) ? "Notice Period Active" : "Set Notice Period"}
+            </Text>
+          </Pressable>
+        </View>
         {[
           { label: "Phone", value: employee.phone },
           { label: "Email", value: employee.email ?? "—" },
@@ -545,7 +694,13 @@ function NotesTab({ employee }: { employee: any }) {
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function EmployeeDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, month: monthParam, year: yearParam, tab: tabParam, from } = useLocalSearchParams<{
+    id: string;
+    month?: string;
+    year?: string;
+    tab?: string;
+    from?: string;
+  }>();
   const employeeId = Number(id);
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -555,11 +710,26 @@ export default function EmployeeDetailScreen() {
   const [year, setYear]       = useState(now.getFullYear());
   const [month, setMonth]     = useState(now.getMonth());
   const [activeTab, setActiveTab] = useState<"attendance" | "salary" | "notes">("attendance");
+
+  useEffect(() => {
+    setActiveTab(tabParam === "salary" || tabParam === "notes" ? tabParam : "attendance");
+    if (monthParam !== undefined && !Number.isNaN(Number(monthParam))) {
+      const m = Number(monthParam);
+      if (m >= 0 && m <= 11) setMonth(m);
+    }
+    if (yearParam !== undefined && !Number.isNaN(Number(yearParam))) {
+      const y = Number(yearParam);
+      if (y >= 2000 && y <= 2100) setYear(y);
+    }
+  }, [id, monthParam, yearParam, tabParam]);
   const [dateModal, setDateModal] = useState<{ visible: boolean; dateStr: string; record: any }>({
     visible: false, dateStr: "", record: null,
   });
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [showEditModal,   setShowEditModal]   = useState(false);
+
+  const { settings } = useAttendanceSettings();
+  const saturdayPolicy = settings?.saturdayOffPolicy ?? "2_4";
 
   const { data: employees, isLoading: empLoading, refetch: refetchEmp } = useListEmployees({});
   const employee = employees?.find((e: any) => e.id === employeeId);
@@ -601,29 +771,42 @@ export default function EmployeeDetailScreen() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
       const monthStr = `${MONTH_NAMES[month]} ${year}`;
-      const present   = records.filter((r) => r.status === "present").length;
-      const absent    = records.filter((r) => r.status === "absent").length;
-      const halfDay   = records.filter((r) => r.status === "half_day").length;
-      const paidLeave = records.filter((r) => r.status === "paid_leave").length;
-      const weekOff   = records.filter((r) => r.status === "week_off").length;
+      const totalDays = new Date(year, month + 1, 0).getDate();
 
-      const rows = records
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .map((r) => `
+      let present = 0, absent = 0, halfDay = 0, paidLeave = 0, weekOff = 0;
+      const reportRows: string[] = [];
+
+      for (let d = 1; d <= totalDays; d++) {
+        const dStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const st = getDateStatus(dStr, records, saturdayPolicy);
+
+        if (st.status === "present") present++;
+        else if (st.status === "absent") absent++;
+        else if (st.status === "half_day") halfDay++;
+        else if (st.status === "paid_leave") paidLeave++;
+        else if (st.status === "week_off") weekOff++;
+
+        const r = st.record;
+        const formattedDate = new Date(`${dStr}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+        const color =
+          st.status === "present" ? "#16A34A" :
+          st.status === "absent" ? "#DC2626" :
+          st.status === "half_day" ? "#D97706" :
+          st.status === "paid_leave" ? "#7C3AED" : "#6B7280";
+
+        reportRows.push(`
           <tr>
-            <td>${new Date(r.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</td>
-            <td style="color:${
-              r.status === "present"    ? "#16A34A" :
-              r.status === "absent"     ? "#DC2626" :
-              r.status === "half_day"   ? "#D97706" :
-              r.status === "paid_leave" ? "#7C3AED" : "#6B7280"
-            }; font-weight:bold; text-transform:capitalize;">
-              ${r.status.replace("_", " ")}
+            <td>${formattedDate}</td>
+            <td style="color:${color}; font-weight:bold; text-transform:capitalize;">
+              ${st.status.replace("_", " ")}
             </td>
-            <td>${r.checkIn  ? formatTime(r.checkIn)  : "—"}</td>
-            <td>${r.checkOut ? formatTime(r.checkOut) : "—"}</td>
+            <td>${r?.checkIn ? formatTime(r.checkIn) : "—"}</td>
+            <td>${r?.checkOut ? formatTime(r.checkOut) : "—"}</td>
           </tr>
-        `).join("");
+        `);
+      }
+
+      const rows = reportRows.join("");
 
       const html = `
         <html>
@@ -704,13 +887,46 @@ export default function EmployeeDetailScreen() {
 
         {/* ── Custom Header ── */}
         <View style={[st.header, { paddingTop: insets.top + (Platform.OS === "android" ? 8 : 4), backgroundColor: colors.background }]}>
-          <Pressable onPress={() => router.back()} style={st.backBtn} hitSlop={8}>
+          <Pressable
+            onPress={() => (from === "attendance" ? router.navigate("/(tabs)/attendance") : router.back())}
+            style={st.backBtn}
+            hitSlop={8}
+          >
             <Ionicons name="arrow-back" size={24} color={colors.foreground} />
           </Pressable>
           <View style={[st.headerAvatar, { backgroundColor: colors.primary + "22" }]}>
             <Text style={[st.headerAvatarText, { color: colors.primary }]}>{employee.name.charAt(0).toUpperCase()}</Text>
           </View>
           <Text style={[st.headerName, { color: colors.foreground }]} numberOfLines={1}>{employee.name}</Text>
+          <Pressable
+            style={[
+              st.noticeHeaderBtn,
+              {
+                backgroundColor: (employee.noticeStartDate || (employee as any).notice_start_date) ? "#FEE2E2" : colors.muted,
+              },
+            ]}
+            onPress={() =>
+              router.push({
+                pathname: "/employee-notice" as never,
+                params: {
+                  employeeId: String(employee.id),
+                  name: employee.name,
+                  noticeStart: employee.noticeStartDate ?? (employee as any).notice_start_date ?? "",
+                  lastWorkingDay: employee.lastWorkingDay ?? (employee as any).last_working_day ?? "",
+                } as never,
+              })
+            }
+          >
+            <Text
+              style={{
+                color: (employee.noticeStartDate || (employee as any).notice_start_date) ? "#DC2626" : colors.foreground,
+                fontSize: 11,
+                fontFamily: "Inter_600SemiBold",
+              }}
+            >
+              {(employee.noticeStartDate || (employee as any).notice_start_date) ? "Notice Active" : "Notice"}
+            </Text>
+          </Pressable>
           <Pressable style={[st.editBtn, { backgroundColor: colors.primary }]} onPress={() => setShowEditModal(true)}>
             <Text style={st.editBtnText}>EDIT</Text>
           </Pressable>
@@ -775,7 +991,7 @@ export default function EmployeeDetailScreen() {
                  <ActivityIndicator color={colors.primary} />
                </View>
              : <View style={{ marginTop: 12 }}>
-                 <SummaryStrip records={records} month={month} year={year} />
+                 <SummaryStrip records={records} month={month} year={year} saturdayPolicy={saturdayPolicy} />
                </View>}
             {/* Calendar */}
             <View style={[st.calBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -813,8 +1029,7 @@ export default function EmployeeDetailScreen() {
                     const cellDate  = new Date(dateStr);
                     const isFuture  = cellDate > today;
                     const isToday   = cellDate.toDateString() === today.toDateString();
-                    const dow       = new Date(year, month, dayNum).getDay();
-                    const { status, isLate } = getDateStatus(dateStr, records, dow);
+                    const { status, isLate } = getDateStatus(dateStr, records, saturdayPolicy);
 
                     return (
                       <CalendarCell
@@ -923,6 +1138,7 @@ const st = StyleSheet.create({
   headerAvatar: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   headerAvatarText: { fontSize: 15, fontFamily: "Inter_700Bold" },
   headerName: { flex: 1, fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  noticeHeaderBtn: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
   editBtn: { borderRadius: 8, paddingHorizontal: 14, paddingVertical: 7 },
   editBtnText: { color: "#fff", fontFamily: "Inter_700Bold", fontSize: 13 },
   moreBtn: { padding: 4 },

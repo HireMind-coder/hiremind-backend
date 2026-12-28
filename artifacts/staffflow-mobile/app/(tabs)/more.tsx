@@ -82,6 +82,24 @@ export default function MoreScreen() {
       <Text style={[styles.sectionHeader, { color: colors.mutedForeground }]}>HR MANAGEMENT</Text>
       <View style={styles.menuGroup}>
         <MenuItem
+          icon="options-outline"
+          label="Attendance Settings"
+          sublabel="Geofence, device verification & Saturday policy"
+          iconBg="#EDE9FE"
+          iconColor="#7C3AED"
+          onPress={() => router.push("/attendance-settings" as never)}
+          colors={colors}
+        />
+        <MenuItem
+          icon="shield-checkmark-outline"
+          label="Attendance Audit Logs"
+          sublabel="Admin attendance edit & override history"
+          iconBg="#DBEAFE"
+          iconColor="#2563EB"
+          onPress={() => router.push("/attendance-audit-logs" as never)}
+          colors={colors}
+        />
+        <MenuItem
           icon="wallet-outline"
           label="Salary & Payroll"
           sublabel="Calculate & manage salaries"
@@ -94,8 +112,8 @@ export default function MoreScreen() {
           icon="cash-outline"
           label="Payments"
           sublabel="Transaction history"
-          iconBg="#DBEAFE"
-          iconColor="#2563EB"
+          iconBg="#FEF3C7"
+          iconColor="#D97706"
           onPress={() => router.push("/payments")}
           colors={colors}
         />
@@ -103,8 +121,8 @@ export default function MoreScreen() {
           icon="umbrella-outline"
           label="Leaves"
           sublabel="Approve & manage leave requests"
-          iconBg="#FEF3C7"
-          iconColor="#D97706"
+          iconBg="#FCE7F3"
+          iconColor="#DB2777"
           onPress={() => router.push("/leaves")}
           colors={colors}
         />
@@ -146,11 +164,15 @@ const styles = StyleSheet.create({
   profileCard: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 16,
+    borderRadius: 18,
     padding: 16,
     borderWidth: 1,
     gap: 14,
     marginBottom: 24,
+    ...Platform.select({
+      ios: { shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 6 },
+      android: { elevation: 2 },
+    }),
   },
   profileAvatar: {
     width: 52,
@@ -177,7 +199,7 @@ const styles = StyleSheet.create({
   },
   profileBadge: {
     alignSelf: "flex-start",
-    borderRadius: 6,
+    borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
@@ -194,20 +216,24 @@ const styles = StyleSheet.create({
   },
   menuGroup: {
     marginBottom: 24,
-    gap: 6,
+    gap: 8,
   },
   menuItem: {
     flexDirection: "row",
     alignItems: "center",
     padding: 14,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 16,
     gap: 14,
+    ...Platform.select({
+      ios: { shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.03, shadowRadius: 3 },
+      android: { elevation: 1 },
+    }),
   },
   menuIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+    width: 42,
+    height: 42,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },

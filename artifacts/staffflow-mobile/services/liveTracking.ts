@@ -177,3 +177,4 @@ export async function syncLiveTrackingOnCheckIn(forEmployeeId?: number): Promise
     console.log("[LiveTrack] config check failed:", e);
   }
 }
+

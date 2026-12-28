@@ -118,7 +118,7 @@ export default function AttendanceSettingsScreen() {
       contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 40 }]}
       showsVerticalScrollIndicator={false}
     >
-      <Text style={[styles.header, { color: colors.mutedForeground }]}>ATTENDANCE MODES</Text>
+      <Text style={[styles.header, { color: colors.mutedForeground }]}>ATTENDANCE MODES & AUDIT</Text>
       <View style={styles.group}>
         <Row
           icon="scan-outline"
@@ -128,6 +128,15 @@ export default function AttendanceSettingsScreen() {
           iconColor="#2563EB"
           colors={colors}
           onPress={() => router.push("/kiosk")}
+        />
+        <Row
+          icon="shield-checkmark-outline"
+          label="Attendance Audit Logs"
+          sublabel="Track admin attendance edits, overrides & history"
+          iconBg="#EDE9FE"
+          iconColor="#7C3AED"
+          colors={colors}
+          onPress={() => router.push("/attendance-audit-logs" as never)}
         />
       </View>
 
@@ -207,8 +216,69 @@ export default function AttendanceSettingsScreen() {
         />
       </View>
 
+      <Text style={[styles.header, { color: colors.mutedForeground }]}>WEEKEND & WEEK OFF SETTINGS</Text>
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 12 }}>
+          <View style={[styles.rowIcon, { backgroundColor: "#EDECFE" }]}>
+            <Ionicons name="calendar-outline" size={20} color="#576DFA" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowLabel, { color: colors.foreground }]}>Saturday Off Policy</Text>
+            <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>
+              Sundays are always Week Off. Configure Saturdays:
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.policyGrid}>
+          {[
+            { value: "2_4", label: "2nd & 4th Sat OFF" },
+            { value: "1_3", label: "1st & 3rd Sat OFF" },
+            { value: "all", label: "All Saturdays OFF" },
+            { value: "none", label: "No Saturday OFF" },
+          ].map((item) => {
+            const isSelected = (settings.saturdayOffPolicy ?? "2_4") === item.value;
+            return (
+              <Pressable
+                key={item.value}
+                onPress={() => save({ saturdayOffPolicy: item.value as any })}
+                hitSlop={6}
+                style={[
+                  styles.policyBtn,
+                  { borderColor: isSelected ? colors.primary : colors.border },
+                  isSelected && { backgroundColor: colors.primary + "18" },
+                ]}
+              >
+                <Ionicons
+                  name={isSelected ? "radio-button-on" : "radio-button-off"}
+                  size={16}
+                  color={isSelected ? colors.primary : colors.mutedForeground}
+                />
+                <Text
+                  style={[
+                    styles.policyBtnText,
+                    { color: isSelected ? colors.primary : colors.foreground },
+                  ]}
+                >
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
       <Text style={[styles.header, { color: colors.mutedForeground }]}>LEAVES & HOLIDAYS</Text>
       <View style={styles.group}>
+        <Row
+          icon="options-outline"
+          label="Monthly Leave Policy"
+          sublabel="Dynamic probation & monthly leave accrual"
+          iconBg="#EDE9FE"
+          iconColor="#7C3AED"
+          colors={colors}
+          onPress={() => router.push("/leave-policy" as never)}
+        />
         <Row
           icon="calendar-outline"
           label="Leave Requests"
@@ -247,10 +317,24 @@ const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 16 },
   header: { fontSize: 11, fontFamily: "Inter_600SemiBold", letterSpacing: 0.8, marginBottom: 8, paddingHorizontal: 4 },
   group: { marginBottom: 24, gap: 6 },
+  card: { padding: 14, borderWidth: 1, borderRadius: 14, marginBottom: 24 },
   row: { flexDirection: "row", alignItems: "center", padding: 14, borderWidth: 1, borderRadius: 14, gap: 14 },
   rowIcon: { width: 40, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   rowLabel: { fontSize: 15, fontFamily: "Inter_600SemiBold", marginBottom: 1 },
   rowSub: { fontSize: 12, fontFamily: "Inter_400Regular" },
   soon: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   soonText: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  policyGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  policyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    minWidth: "48%",
+    flex: 1,
+  },
+  policyBtnText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
 });

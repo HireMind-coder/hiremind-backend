@@ -19,6 +19,8 @@ export const employeesTable = pgTable("employees", {
   passwordHash: text("password_hash"),
   faceDescriptor: jsonb("face_descriptor").$type<number[]>(),
   facePhotoUrl: text("face_photo_url"),
+  noticeStartDate: text("notice_start_date"),
+  lastWorkingDay: text("last_working_day"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
