@@ -8,6 +8,7 @@ import { ensureBillingTables } from "./lib/billing";
 import { ensureLeaveColumns } from "./lib/leaveRules";
 import { ensureDocumentTables } from "./lib/documentRules";
 import { ensureReferralTables } from "./lib/referrals";
+import { ensureLeavePolicyTables } from "./routes/leavePolicy";
 
 const rawPort = process.env["PORT"];
 
@@ -56,4 +57,8 @@ ensureDocumentTables().catch((err) => {
 
 ensureReferralTables().catch((err) => {
   logger.error({ err }, "Could not create referral tables");
+});
+
+ensureLeavePolicyTables().catch((err) => {
+  logger.error({ err }, "Could not create leave policy tables");
 });

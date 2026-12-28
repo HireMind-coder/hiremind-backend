@@ -78,19 +78,24 @@ export async function ensureAttendanceSettingsTables(): Promise<void> {
     DELETE FROM location_pings WHERE recorded_at < now() - interval '30 days';
 
     -- Auto-update existing attendance records checked in at or after 1:00 PM to half_day
-    UPDATE attendance
-    SET status = 'half_day'
-    WHERE status = 'present'
-      AND (
-        check_in LIKE '%01:%PM%' OR check_in LIKE '%02:%PM%' OR check_in LIKE '%03:%PM%' OR
-        check_in LIKE '%04:%PM%' OR check_in LIKE '%05:%PM%' OR check_in LIKE '%06:%PM%' OR
-        check_in LIKE '%07:%PM%' OR check_in LIKE '%08:%PM%' OR check_in LIKE '%09:%PM%' OR
-        check_in LIKE '%10:%PM%' OR check_in LIKE '%11:%PM%' OR
-        check_in LIKE '13:%' OR check_in LIKE '14:%' OR check_in LIKE '15:%' OR
-        check_in LIKE '16:%' OR check_in LIKE '17:%' OR check_in LIKE '18:%' OR
-        check_in LIKE '19:%' OR check_in LIKE '20:%' OR check_in LIKE '21:%' OR
-        check_in LIKE '22:%' OR check_in LIKE '23:%'
-      );
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'attendance') THEN
+        UPDATE attendance
+        SET status = 'half_day'
+        WHERE status = 'present'
+          AND (
+            check_in LIKE '%01:%PM%' OR check_in LIKE '%02:%PM%' OR check_in LIKE '%03:%PM%' OR
+            check_in LIKE '%04:%PM%' OR check_in LIKE '%05:%PM%' OR check_in LIKE '%06:%PM%' OR
+            check_in LIKE '%07:%PM%' OR check_in LIKE '%08:%PM%' OR check_in LIKE '%09:%PM%' OR
+            check_in LIKE '%10:%PM%' OR check_in LIKE '%11:%PM%' OR
+            check_in LIKE '13:%' OR check_in LIKE '14:%' OR check_in LIKE '15:%' OR
+            check_in LIKE '16:%' OR check_in LIKE '17:%' OR check_in LIKE '18:%' OR
+            check_in LIKE '19:%' OR check_in LIKE '20:%' OR check_in LIKE '21:%' OR
+            check_in LIKE '22:%' OR check_in LIKE '23:%'
+          );
+      END IF;
+    END $$;
     -- Enterprise Attendance Audit Logs Table
     CREATE TABLE IF NOT EXISTS attendance_audit_logs (
       id serial PRIMARY KEY,

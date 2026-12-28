@@ -35,4 +35,14 @@ app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 app.use("/api/uploads", express.static(path.join(process.cwd(), "uploads")));
 app.use("/api", router);
 
+// Global JSON error handler — prevents HTML 500 pages
+app.use((err: any, req: any, res: any, next: any) => {
+  logger.error({ err, url: req?.originalUrl }, "Global Express error handler caught an exception");
+  if (!res.headersSent) {
+    res.status(err?.status || err?.statusCode || 500).json({
+      error: err?.message || "Internal Server Error",
+    });
+  }
+});
+
 export default app;
