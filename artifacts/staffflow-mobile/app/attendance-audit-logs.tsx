@@ -36,9 +36,15 @@ type AuditLogItem = {
 };
 
 function formatTime(iso: string): string {
+  if (!iso) return "—";
   try {
-    const d = new Date(iso);
+    let cleanIso = String(iso).trim().replace(" ", "T");
+    if (!cleanIso.endsWith("Z") && !cleanIso.includes("+") && !cleanIso.includes("-")) {
+      cleanIso += "Z";
+    }
+    const d = new Date(cleanIso);
     return d.toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
       day: "numeric",
       month: "short",
       year: "numeric",

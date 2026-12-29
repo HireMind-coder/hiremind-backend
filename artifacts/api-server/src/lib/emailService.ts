@@ -169,6 +169,7 @@ export async function sendAttendanceEditAuditEmail({
   const newOut = newState?.checkOut || "—";
 
   const timestampStr = new Date().toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true,
   });
 
