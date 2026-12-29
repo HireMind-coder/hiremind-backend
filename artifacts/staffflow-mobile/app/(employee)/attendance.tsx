@@ -1,7 +1,7 @@
 import { useState, useMemo, memo } from "react";
 import {
   View, Text, StyleSheet, ScrollView, Pressable,
-  ActivityIndicator, Platform, Alert, Dimensions, Modal,
+  ActivityIndicator, Platform, Alert, Dimensions, Modal, useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -109,9 +109,9 @@ function getDateStatus(dateStr: string, records: any[], saturdayPolicy: string =
 }
 
 // ─── Calendar Cell (tappable, read-only status) ───────────────────────────────
-const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
+const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFuture, isToday, cellSize, onPress }: {
   day: number; statusKey: string; isLate: boolean;
-  isFuture: boolean; isToday: boolean; onPress: () => void;
+  isFuture: boolean; isToday: boolean; cellSize: number; onPress: () => void;
 }) {
   const cfg = isFuture ? STATUS_CONFIG.future : (STATUS_CONFIG[statusKey] ?? STATUS_CONFIG.none);
   return (
@@ -119,7 +119,7 @@ const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFutu
       onPress={onPress}
       style={[
         calSt.cell,
-        { backgroundColor: cfg.bg, borderColor: isToday ? "#576DFA" : cfg.border },
+        { width: cellSize, height: cellSize, backgroundColor: cfg.bg, borderColor: isToday ? "#576DFA" : cfg.border },
         isToday && { borderWidth: 2 },
       ]}
     >
@@ -130,7 +130,7 @@ const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFutu
 });
 
 const calSt = StyleSheet.create({
-  cell: { width: CELL_SIZE, height: CELL_SIZE, borderRadius: 7, alignItems: "center", justifyContent: "center", borderWidth: 1 },
+  cell: { borderRadius: 7, alignItems: "center", justifyContent: "center", borderWidth: 1 },
   dayNum: { fontSize: 12, fontFamily: "Inter_700Bold" },
   late: { fontSize: 6, fontFamily: "Inter_700Bold", color: "#fff", marginTop: 1 },
 });
@@ -187,6 +187,8 @@ const sumSt = StyleSheet.create({
 export default function EmployeeAttendanceScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const cellSize = Math.floor((screenWidth - 32 - CAL_PADDING * 2 - CAL_GAP * 6) / 7);
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const markAttendance = useMarkAttendance();
@@ -432,7 +434,7 @@ function isAfterOnePM(timeStr: string | null | undefined): boolean {
                 const cellIdx = rowIdx * 7 + colIdx;
                 const dayNum  = cellIdx - firstDayOfWeek + 1;
                 if (dayNum < 1 || dayNum > lastDay) {
-                  return <View key={colIdx} style={{ width: CELL_SIZE, height: CELL_SIZE }} />;
+                  return <View key={colIdx} style={{ width: cellSize, height: cellSize }} />;
                 }
                 const dateStr  = `${year}-${String(month).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
                 const cellDate = new Date(dateStr);
@@ -447,6 +449,7 @@ function isAfterOnePM(timeStr: string | null | undefined): boolean {
                     isLate={isLate}
                     isFuture={isFuture}
                     isToday={isToday}
+                    cellSize={cellSize}
                     onPress={() => openDatePopup(dateStr)}
                   />
                 );

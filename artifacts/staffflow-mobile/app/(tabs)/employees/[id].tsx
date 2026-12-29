@@ -13,6 +13,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Dimensions,
+  useWindowDimensions,
 } from "react-native";
 import { useLocalSearchParams, useRouter, Stack } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -122,9 +123,9 @@ const CAL_GAP = 3;
 const CELL_SIZE = Math.floor((SCREEN_WIDTH - 32 - CAL_PADDING * 2 - CAL_GAP * 6) / 7);
 
 // ─── Calendar Cell ────────────────────────────────────────────────────────────
-const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFuture, isToday, onPress }: {
+const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFuture, isToday, cellSize, onPress }: {
   day: number; statusKey: string; isLate: boolean;
-  isFuture: boolean; isToday: boolean; onPress: () => void;
+  isFuture: boolean; isToday: boolean; cellSize: number; onPress: () => void;
 }) {
   const cfg = isFuture ? STATUS_CONFIG.future : (STATUS_CONFIG[statusKey] ?? STATUS_CONFIG.none);
   return (
@@ -132,7 +133,7 @@ const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFutu
       onPress={onPress}
       style={[
         calSt.cell,
-        { backgroundColor: cfg.bg, borderColor: isToday ? "#576DFA" : cfg.border },
+        { width: cellSize, height: cellSize, backgroundColor: cfg.bg, borderColor: isToday ? "#576DFA" : cfg.border },
         isToday && { borderWidth: 2 },
       ]}
     >
@@ -144,7 +145,7 @@ const CalendarCell = memo(function CalendarCell({ day, statusKey, isLate, isFutu
 
 const calSt = StyleSheet.create({
   cell: {
-    width: CELL_SIZE, height: CELL_SIZE, borderRadius: 7,
+    borderRadius: 7,
     alignItems: "center", justifyContent: "center", borderWidth: 1,
   },
   dayNum: { fontSize: 12, fontFamily: "Inter_700Bold" },
@@ -268,107 +269,109 @@ function DateDetailModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={dtSt.overlay} onPress={onClose}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={{ width: "100%" }}
-        >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1 }}
+      >
+        <Pressable style={dtSt.overlay} onPress={onClose}>
           <Pressable style={[dtSt.sheet, { backgroundColor: colors.card }]} onPress={(e) => e.stopPropagation?.()}>
-            {/* Header */}
-            <View style={dtSt.sheetHeader}>
-              <Text style={[dtSt.sheetTitle, { color: colors.foreground }]}>{displayDate}</Text>
-              <Pressable onPress={onClose} hitSlop={8}>
-                <Ionicons name="close" size={22} color={colors.mutedForeground} />
-              </Pressable>
-            </View>
-
-            {/* Status options */}
-            <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>ATTENDANCE STATUS</Text>
-            <View style={dtSt.opts}>
-              {OPTS.map((o) => (
-                <Pressable
-                  key={o.value}
-                  onPress={() => setStatus(o.value)}
-                  style={[
-                    dtSt.opt,
-                    { backgroundColor: o.bg, borderColor: status === o.value ? o.color : "transparent" },
-                    status === o.value && { borderWidth: 2 },
-                  ]}
-                >
-                  <Text style={[dtSt.optLabel, { color: o.color }]}>{o.label}</Text>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>
+              {/* Header */}
+              <View style={dtSt.sheetHeader}>
+                <Text style={[dtSt.sheetTitle, { color: colors.foreground }]}>{displayDate}</Text>
+                <Pressable onPress={onClose} hitSlop={8}>
+                  <Ionicons name="close" size={22} color={colors.mutedForeground} />
                 </Pressable>
-              ))}
-            </View>
+              </View>
 
-            {/* Check In / Check Out Editable Inputs */}
-            <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>CHECK-IN & CHECK-OUT TIME</Text>
-            <View style={dtSt.timeInputsRow}>
-              {/* Check In */}
-              <View style={dtSt.timeInputCol}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-                  <Text style={[dtSt.inputSubLabel, { color: colors.mutedForeground }]}>Check In</Text>
-                  <Pressable onPress={() => setCheckIn(getCurrentFormattedTime())} hitSlop={6}>
-                    <Text style={{ fontSize: 11, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>Now</Text>
+              {/* Status options */}
+              <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>ATTENDANCE STATUS</Text>
+              <View style={dtSt.opts}>
+                {OPTS.map((o) => (
+                  <Pressable
+                    key={o.value}
+                    onPress={() => setStatus(o.value)}
+                    style={[
+                      dtSt.opt,
+                      { backgroundColor: o.bg, borderColor: status === o.value ? o.color : "transparent" },
+                      status === o.value && { borderWidth: 2 },
+                    ]}
+                  >
+                    <Text style={[dtSt.optLabel, { color: o.color }]}>{o.label}</Text>
                   </Pressable>
-                </View>
-                <View style={[dtSt.inputBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                  <Ionicons name="log-in-outline" size={16} color="#16A34A" style={{ marginRight: 6 }} />
-                  <TextInput
-                    style={[dtSt.textInput, { color: colors.foreground }]}
-                    value={checkIn}
-                    onChangeText={setCheckIn}
-                    placeholder="09:00 AM"
-                    placeholderTextColor={colors.mutedForeground}
-                  />
-                  {checkIn ? (
-                    <Pressable onPress={() => setCheckIn("")} hitSlop={6}>
-                      <Ionicons name="close-circle" size={14} color={colors.mutedForeground} />
+                ))}
+              </View>
+
+              {/* Check In / Check Out Editable Inputs */}
+              <Text style={[dtSt.sectionLabel, { color: colors.mutedForeground }]}>CHECK-IN & CHECK-OUT TIME</Text>
+              <View style={dtSt.timeInputsRow}>
+                {/* Check In */}
+                <View style={dtSt.timeInputCol}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                    <Text style={[dtSt.inputSubLabel, { color: colors.mutedForeground }]}>Check In</Text>
+                    <Pressable onPress={() => setCheckIn(getCurrentFormattedTime())} hitSlop={6}>
+                      <Text style={{ fontSize: 11, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>Now</Text>
                     </Pressable>
-                  ) : null}
+                  </View>
+                  <View style={[dtSt.inputBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Ionicons name="log-in-outline" size={16} color="#16A34A" style={{ marginRight: 6 }} />
+                    <TextInput
+                      style={[dtSt.textInput, { color: colors.foreground }]}
+                      value={checkIn}
+                      onChangeText={setCheckIn}
+                      placeholder="09:00 AM"
+                      placeholderTextColor={colors.mutedForeground}
+                    />
+                    {checkIn ? (
+                      <Pressable onPress={() => setCheckIn("")} hitSlop={6}>
+                        <Ionicons name="close-circle" size={14} color={colors.mutedForeground} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                {/* Check Out */}
+                <View style={dtSt.timeInputCol}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                    <Text style={[dtSt.inputSubLabel, { color: colors.mutedForeground }]}>Check Out</Text>
+                    <Pressable onPress={() => setCheckOut(getCurrentFormattedTime())} hitSlop={6}>
+                      <Text style={{ fontSize: 11, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>Now</Text>
+                    </Pressable>
+                  </View>
+                  <View style={[dtSt.inputBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Ionicons name="log-out-outline" size={16} color="#DC2626" style={{ marginRight: 6 }} />
+                    <TextInput
+                      style={[dtSt.textInput, { color: colors.foreground }]}
+                      value={checkOut}
+                      onChangeText={setCheckOut}
+                      placeholder="06:00 PM"
+                      placeholderTextColor={colors.mutedForeground}
+                    />
+                    {checkOut ? (
+                      <Pressable onPress={() => setCheckOut("")} hitSlop={6}>
+                        <Ionicons name="close-circle" size={14} color={colors.mutedForeground} />
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
               </View>
 
-              {/* Check Out */}
-              <View style={dtSt.timeInputCol}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-                  <Text style={[dtSt.inputSubLabel, { color: colors.mutedForeground }]}>Check Out</Text>
-                  <Pressable onPress={() => setCheckOut(getCurrentFormattedTime())} hitSlop={6}>
-                    <Text style={{ fontSize: 11, color: colors.primary, fontFamily: "Inter_600SemiBold" }}>Now</Text>
-                  </Pressable>
-                </View>
-                <View style={[dtSt.inputBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                  <Ionicons name="log-out-outline" size={16} color="#DC2626" style={{ marginRight: 6 }} />
-                  <TextInput
-                    style={[dtSt.textInput, { color: colors.foreground }]}
-                    value={checkOut}
-                    onChangeText={setCheckOut}
-                    placeholder="06:00 PM"
-                    placeholderTextColor={colors.mutedForeground}
-                  />
-                  {checkOut ? (
-                    <Pressable onPress={() => setCheckOut("")} hitSlop={6}>
-                      <Ionicons name="close-circle" size={14} color={colors.mutedForeground} />
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
-            </View>
-
-            {/* Save */}
-            <Pressable
-              style={[dtSt.saveBtn, { backgroundColor: colors.primary, marginTop: 8 }]}
-              onPress={handleSave}
-              disabled={markAttendance.isPending}
-            >
-              {markAttendance.isPending ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={dtSt.saveBtnText}>Save Attendance</Text>
-              )}
-            </Pressable>
+              {/* Save */}
+              <Pressable
+                style={[dtSt.saveBtn, { backgroundColor: colors.primary, marginTop: 8 }]}
+                onPress={handleSave}
+                disabled={markAttendance.isPending}
+              >
+                {markAttendance.isPending ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={dtSt.saveBtnText}>Save Attendance</Text>
+                )}
+              </Pressable>
+            </ScrollView>
           </Pressable>
-        </KeyboardAvoidingView>
-      </Pressable>
+        </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -705,6 +708,8 @@ export default function EmployeeDetailScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width: screenWidth } = useWindowDimensions();
+  const cellSize = Math.floor((screenWidth - 32 - CAL_PADDING * 2 - CAL_GAP * 6) / 7);
 
   const now = new Date();
   const [year, setYear]       = useState(now.getFullYear());
@@ -1009,7 +1014,7 @@ export default function EmployeeDetailScreen() {
               {/* Day name headers */}
               <View style={st.calDayRow}>
                 {DAY_NAMES.map((d) => (
-                  <Text key={d} style={[st.calDayName, { color: colors.mutedForeground, width: CELL_SIZE }]}>{d}</Text>
+                  <Text key={d} style={[st.calDayName, { color: colors.mutedForeground, width: cellSize }]}>{d}</Text>
                 ))}
               </View>
 
@@ -1021,7 +1026,7 @@ export default function EmployeeDetailScreen() {
                     const dayNum  = cellIdx - firstDayOfWeek + 1;
 
                     if (dayNum < 1 || dayNum > lastDay) {
-                      return <View key={colIdx} style={{ width: CELL_SIZE, height: CELL_SIZE }} />;
+                      return <View key={colIdx} style={{ width: cellSize, height: cellSize }} />;
                     }
 
                     const dateStr   = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
@@ -1039,6 +1044,7 @@ export default function EmployeeDetailScreen() {
                         isLate={isLate}
                         isFuture={isFuture}
                         isToday={isToday}
+                        cellSize={cellSize}
                         onPress={() => openDateModal(dateStr)}
                       />
                     );
