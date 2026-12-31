@@ -220,34 +220,50 @@ router.post("/auth/employee-login", async (req, res): Promise<void> => {
   const { email, password } = req.body;
 
   if (!email || !password) {
-    res.status(400).json({ error: "Email and password required" });
+    res.status(400).json({ error: "Email/Phone and password required" });
     return;
   }
 
-  const [employee] = await db.select().from(employeesTable)
-    .where(eq(employeesTable.email, email));
+  const cleanInput = String(email).trim();
+  const lowerInput = cleanInput.toLowerCase();
+  const digitsOnly = cleanInput.replace(/[^0-9]/g, "");
 
-  if (!employee || !employee.passwordHash) {
-    res.status(401).json({ error: "Invalid credentials" });
+  const employees = await db.select().from(employeesTable);
+  const employee = employees.find(e => {
+    const matchEmail = e.email && e.email.toLowerCase() === lowerInput;
+    const empPhoneDigits = e.phone ? e.phone.replace(/[^0-9]/g, "") : "";
+    const matchPhone = digitsOnly.length >= 10 && empPhoneDigits.endsWith(digitsOnly);
+    return matchEmail || matchPhone;
+  });
+
+  if (!employee) {
+    res.status(401).json({ error: "Invalid email/phone or password" });
     return;
   }
 
-console.log("Employee found:", employee.email);
-console.log("Password hash exists:", !!employee.passwordHash);
-console.log("Hash preview:", employee.passwordHash?.substring(0, 10));
-const valid = await bcrypt.compare(password, employee.passwordHash);
-console.log("Password valid:", valid);
-if (!valid) {
-  res.status(401).json({ error: "Invalid credentials" });
-  return;
-}
+  if (!employee.passwordHash) {
+    res.status(401).json({ error: "No password set for this employee account yet. Please ask your admin to set a password for you." });
+    return;
+  }
+
+  const valid = await bcrypt.compare(password, employee.passwordHash);
+  if (!valid) {
+    res.status(401).json({ error: "Invalid email/phone or password" });
+    return;
+  }
+
+  const isAdminRole = employee.accessRole === "admin" || employee.role === "admin";
+  const effectiveRole = isAdminRole ? "admin" : "employee";
 
   const token = jwt.sign(
     {
       employeeId: employee.id,
       adminId: employee.adminId,
-      role: "employee",
-      email: employee.email,
+      userId: isAdminRole ? employee.adminId : undefined,
+      role: effectiveRole,
+      email: employee.email || cleanInput,
+      name: employee.name,
+      accessRole: employee.accessRole || "employee",
     },
     process.env.JWT_SECRET!,
     { expiresIn: "3650d" } // 10 Years / Permanent Token
@@ -258,8 +274,9 @@ if (!valid) {
     employee: {
       id: employee.id,
       name: employee.name,
-      email: employee.email,
-      role: employee.role,
+      email: employee.email || cleanInput,
+      role: effectiveRole,
+      accessRole: employee.accessRole || "employee",
       department: employee.department,
       adminId: employee.adminId,
       facePhotoUrl: employee.facePhotoUrl,

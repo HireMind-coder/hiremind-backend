@@ -219,6 +219,9 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
         ? "half_day"
         : record.status;
 
+    const todayStr = new Date().toISOString().split("T")[0];
+    const isBackDate = record.date < todayStr;
+
     const existing = await db.select().from(attendanceTable)
       .where(and(
         eq(attendanceTable.employeeId, record.employeeId),
@@ -310,10 +313,11 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
         longitude: record.longitude ?? null,
       }).returning();
 
-      if ((req as any).user?.role !== "employee") {
+      // If Admin marks attendance for a BACK DATE (where employee was absent), send audit log and email alert!
+      if ((req as any).user?.role !== "employee" && isBackDate) {
         const empName = employeeMap.get(att.employeeId) || "Employee";
         const adminName = activeAdminName;
-        const reasonStr = record.reason || record.note || "Admin back-date attendance creation";
+        const reasonStr = record.reason || record.note || "Admin back-date attendance entry";
 
         void logAttendanceAudit({
           adminId,
@@ -323,7 +327,7 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
           attendanceId: att.id,
           date: att.date,
           action: "CREATE",
-          previousState: null,
+          previousState: { status: "absent", checkIn: null, checkOut: null, note: null },
           newState: {
             status: att.status,
             checkIn: att.checkIn,
@@ -333,6 +337,27 @@ router.post("/attendance", requireAuth, async (req, res): Promise<void> => {
           reason: reasonStr,
           ipAddress: req.ip,
         });
+
+        void (async () => {
+          try {
+            const allAdmins = await db.select({ email: usersTable.email }).from(usersTable)
+              .where(or(eq(usersTable.id, adminId), eq(usersTable.ownerId, adminId), eq(usersTable.role, "admin")));
+            const adminEmails = Array.from(new Set(allAdmins.map(a => a.email).filter(Boolean)));
+
+            await sendAttendanceEditAuditEmail({
+              adminEmails,
+              adminName,
+              employeeName: empName,
+              date: att.date,
+              action: "CREATE",
+              previousState: { status: "absent", checkIn: null, checkOut: null },
+              newState: att,
+              reason: reasonStr,
+            });
+          } catch (err) {
+            console.error("Failed to send back-date email to admins:", err);
+          }
+        })();
       }
     }
 

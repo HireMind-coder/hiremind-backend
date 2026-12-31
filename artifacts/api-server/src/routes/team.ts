@@ -6,7 +6,7 @@ import { requireAuth } from "../lib/auth";
 
 const router = Router();
 
-const ACCESS_ROLES = ["employee", "attendance_manager", "branch_admin"] as const;
+const ACCESS_ROLES = ["employee", "attendance_manager", "branch_admin", "admin"] as const;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type TokenUser = { userId?: number; adminId: number; role: string };

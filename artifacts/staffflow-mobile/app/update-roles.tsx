@@ -13,12 +13,14 @@ import { useColors } from "@/hooks/useColors";
 type Staff = { id: number; name: string; accessRole?: string | null };
 
 const ROLE_LABEL: Record<string, string> = {
-  employee: "Employee",
-  attendance_manager: "Attendance Manager",
+  admin: "Company Admin",
   branch_admin: "Branch Admin",
+  attendance_manager: "Attendance Manager",
+  employee: "Employee",
 };
 
 const ROLE_OPTIONS = [
+  { value: "admin", title: "Company Admin", desc: "Full access to all admin features, attendance, salary, reports & settings" },
   { value: "branch_admin", title: "Branch Admin", desc: "Mark attendance & salary of all employees" },
   { value: "attendance_manager", title: "Attendance Manager", desc: "Mark attendance of all employees" },
   { value: "employee", title: "Employee", desc: "Mark their own attendance" },
@@ -26,6 +28,7 @@ const ROLE_OPTIONS = [
 
 const FILTERS = [
   { key: "all", label: "All" },
+  { key: "admin", label: "Admin" },
   { key: "employee", label: "Employee" },
   { key: "branch_admin", label: "Branch Admin" },
   { key: "attendance_manager", label: "Attendance Manager" },
